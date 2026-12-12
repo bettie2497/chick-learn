@@ -101,6 +101,105 @@ const ChickWorldGlobe = (() => {
   }
   const chick = outline();
 
+  function eggOutline() {
+    return Array.from({length:144}, (_,i) => {
+      const a = 2*Math.PI*i/144, h = Math.cos(a);
+      return [.73*Math.sin(a)*(1-.205*h), .99*h];
+    });
+  }
+  const flecks = [
+    [-.335,.38,.044],[-.38,.29,.021],[.39,.25,.03],[.455,.185,.022],
+    [-.47,-.245,.033],[-.365,-.33,.047],[-.49,-.386,.017],
+    [.41,-.37,.042],[.32,-.43,.018],[.09,-.72,.029],[-.035,-.67,.017]
+  ];
+
+  function sampleCurves(start, segments) {
+    const points = [start];
+    let from = start;
+    for (const [a,b,end] of segments) {
+      for (let step=1; step<=10; step++) {
+        const t=step/10, s=1-t;
+        points.push(from.map((v,i)=>s*s*s*v + 3*s*s*t*a[i] + 3*s*t*t*b[i] + t*t*t*end[i]));
+      }
+      from = end;
+    }
+    return points;
+  }
+
+  function silhouette(start, outlineSegments, accents) {
+    const outline = sampleCurves(start,outlineSegments);
+    outline.pop(); // The last curve closes the coast.
+    const scale = .98 / Math.max(...outline.map(point=>Math.hypot(...point)));
+    const resize = points => points.map(point=>point.map(value=>value*scale));
+    return {
+      coast: resize(outline),
+      accents: accents.map(([kind,origin,segments])=>({kind,points:resize(sampleCurves(origin,segments))}))
+    };
+  }
+
+  const shapes = {
+    chick:{label:'小鸡',coast:chick},
+    egg:{label:'蛋',coast:eggOutline(),spots:flecks},
+    drumstick:{label:'鸡腿',...silhouette([.04,.56],[
+      [[.21,.80],[.53,.85],[.72,.67]], [[.91,.49],[.91,.18],[.75,-.02]],
+      [[.56,-.23],[.31,-.27],[.09,-.23]], [[-.13,-.19],[-.29,-.36],[-.44,-.56]],
+      [[-.44,-.70],[-.57,-.79],[-.68,-.73]], [[-.77,-.69],[-.78,-.61],[-.75,-.55]],
+      [[-.86,-.58],[-.91,-.49],[-.88,-.40]], [[-.85,-.31],[-.75,-.29],[-.65,-.32]],
+      [[-.44,-.15],[-.26,-.02],[-.25,.14]], [[-.23,.32],[-.10,.44],[.04,.56]]
+    ],[
+      ['sand',[-.57,-.24],[
+        [[-.45,-.28],[-.40,-.32],[-.39,-.49]], [[-.48,-.65],[-.53,-.84],[-.75,-.78]],
+        [[-.98,-.71],[-.99,-.53],[-.89,-.33]], [[-.80,-.23],[-.70,-.20],[-.57,-.24]]
+      ]],
+      ['light',[.12,.50],[[[.26,.63],[.49,.69],[.63,.55]]]],
+      ['shade',[.54,.09],[[[.48,-.01],[.33,-.07],[.20,-.07]]]]
+    ])},
+    wing:{label:'鸡翅',...silhouette([-.86,.01],[
+      [[-.91,.24],[-.62,.47],[-.40,.55]], [[-.27,.63],[-.08,.77],[.09,.75]],
+      [[.34,.76],[.44,.57],[.58,.38]], [[.71,.23],[.88,-.21],[.87,-.45]],
+      [[.87,-.56],[.79,-.61],[.69,-.54]], [[.45,-.41],[.26,-.21],[.15,-.10]],
+      [[.04,.01],[-.03,.03],[-.13,-.02]], [[-.35,-.15],[-.77,-.31],[-.86,.01]]
+    ],[
+      ['light',[-.65,.17],[[[-.50,.31],[-.26,.35],[-.11,.51]]]],
+      ['shade',[-.04,.49],[[[.12,.34],[.19,.18],[.17,.07]]]],
+      ['shade',[.31,.54],[[[.45,.40],[.57,.14],[.60,.06]]]]
+    ])},
+    wingtip:{label:'翅尖',...silhouette([-.71,.28],[
+      [[-.67,.49],[-.51,.61],[-.38,.48]], [[-.31,.41],[-.21,.35],[-.09,.40]],
+      [[.20,.48],[.48,.35],[.70,.53]], [[.84,.65],[.91,.58],[.86,.42]],
+      [[.75,-.02],[.53,-.33],[.26,-.53]], [[.03,-.70],[-.23,-.69],[-.45,-.53]],
+      [[-.67,-.38],[-.78,-.20],[-.70,-.05]], [[-.65,.05],[-.76,.14],[-.71,.28]]
+    ],[
+      ['light',[-.44,.19],[[[-.17,.20],[.02,.11],[.18,.03]],[[.37,.00],[.60,.15],[.71,.33]]]],
+      ['shade',[-.46,-.07],[[[-.28,-.27],[.05,-.40],[.27,-.30]]]],
+      ['shade',[-.43,-.27],[[[-.26,-.45],[-.04,-.49],[.09,-.46]]]]
+    ])}
+  };
+  const presets = Object.freeze(Object.entries(shapes).map(([id, {label}]) => Object.freeze({id, label})));
+
+  function mapShape(world) {
+    const id = world?.mapShape;
+    return typeof id === 'string' && Object.hasOwn(shapes, id) ? id : 'chick';
+  }
+
+  function drawShapeIcon(canvas, id, tint) {
+    const pen = canvas.getContext('2d');
+    const points = shapes[id].coast;
+    const scale = Math.min(canvas.width, canvas.height) * .44;
+    pen.clearRect(0, 0, canvas.width, canvas.height);
+    pen.beginPath();
+    for (const [index, [x, y]] of points.entries()) {
+      const px = canvas.width / 2 + x * scale;
+      const py = canvas.height / 2 - y * scale;
+      if (index === 0) pen.moveTo(px, py);
+      else pen.lineTo(px, py);
+    }
+    pen.closePath();
+    pen.fillStyle = mix(color(tint), [51, 77, 80], .28);
+    pen.fill();
+  }
+
+
   function tangentFrame(center) {
     const east = unit(cross(Math.abs(center[1]) < .98 ? worldNorth : forward, center));
     return [east, cross(center, east)];
@@ -198,13 +297,29 @@ const ChickWorldGlobe = (() => {
   }
 
   function clipCoast(vertices) {
+    const start = vertices.findIndex(point=>point[2]>=0);
+    if (start < 0) return [];
+    const count = vertices.length;
     const visible = [];
-    for (let i = 0; i < vertices.length; i++) {
-      const a = vertices[(i+vertices.length-1)%vertices.length];
-      const b = vertices[i];
+    let exit;
+    for (let i=1; i<=count; i++) {
+      const a = vertices[(start+i-1)%count];
+      const b = vertices[(start+i)%count];
       if ((a[2] >= 0) !== (b[2] >= 0)) {
         const t = a[2] / (a[2]-b[2]);
-        visible.push(unit([a[0] + (b[0]-a[0])*t, a[1] + (b[1]-a[1])*t, 0]));
+        const edge = unit([a[0] + (b[0]-a[0])*t, a[1] + (b[1]-a[1])*t, 0]);
+        if (a[2] >= 0) {
+          exit = edge;
+        } else {
+          const bearing = Math.atan2(exit[1],exit[0]);
+          const arc = Math.atan2(cross(exit,edge)[2],dot(exit,edge));
+          const steps = Math.ceil(Math.abs(arc)/.009);
+          for(let j=1; j<steps; j++) {
+            const theta = bearing + arc*j/steps;
+            visible.push([Math.cos(theta),Math.sin(theta),0]);
+          }
+        }
+        visible.push(edge);
       }
       if (b[2] >= 0) visible.push(b);
     }
@@ -272,10 +387,27 @@ const ChickWorldGlobe = (() => {
         }
       }
       landRadius = Math.min(.278, .42 * Math.acos(clamp(closest, -1, 1)));
-      islands = worlds.map(world => {
-        const [east, north] = tangentFrame(world.globePosition);
-        return { world, coast: chick.map(([x,y]) => onSurface(world.globePosition, east, north, x*landRadius, y*landRadius)) };
-      });
+      islands = worlds.map(islandFor);
+    }
+
+    function islandFor(world) {
+      const [east, north] = tangentFrame(world.globePosition);
+      const project = ([x, y]) => onSurface(world.globePosition, east, north, x * landRadius, y * landRadius);
+      const shape = shapes[mapShape(world)];
+      const coast = shape.coast.map(project);
+      const flecks = (shape.spots || []).map(([x, y, radius]) => Array.from({length: 14}, (_, i) => {
+        const angle = i * Math.PI / 7;
+        return project([x + radius * Math.cos(angle), y + radius * .89 * Math.sin(angle)]);
+      }));
+      const accents = (shape.accents || []).map(({kind, points}) => ({kind, points: points.map(project)}));
+      return {world, coast, flecks, accents};
+    }
+
+    function updateWorld(world) {
+      const index = islands.findIndex(island => island.world.id === world.id);
+      if (index === -1) return;
+      islands[index] = islandFor(world);
+      requestDraw();
     }
 
     function drawScene(time) {
@@ -304,6 +436,23 @@ const ChickWorldGlobe = (() => {
         p.closePath();
         return p;
       };
+
+      function strokeOnSurface(points) {
+        ctx.beginPath();
+        for (let i=1; i<points.length; i++) {
+          let a = points[i-1], b = points[i];
+          if (a[2]<0 && b[2]<0) continue;
+          if ((a[2]<0)!==(b[2]<0)) {
+            const t = a[2]/(a[2]-b[2]);
+            const edge = unit([a[0]+t*(b[0]-a[0]),a[1]+t*(b[1]-a[1]),0]);
+            if (a[2]<0) a=edge;
+            else b=edge;
+          }
+          ctx.moveTo(px(a),py(a));
+          ctx.lineTo(px(b),py(b));
+        }
+        ctx.stroke();
+      }
 
       ctx.save();
       ctx.translate(cx, cy+radius*.98+11);
@@ -358,7 +507,8 @@ const ChickWorldGlobe = (() => {
         const tint = color(world.color);
         const selectedWorld = world.id === selected;
         ctx.save();
-        ctx.translate(0,clamp(span*.085,1.4,5));
+        const relief = clamp(span * .085, 1.4, 5) * clamp(view[2] * 3, 0, 1);
+        ctx.translate(0, relief);
         ctx.fillStyle = mix(tint,[72,68,64],.57);
         ctx.fill(path);
         ctx.strokeStyle = '#113d5a5e';
@@ -372,15 +522,36 @@ const ChickWorldGlobe = (() => {
         turf.addColorStop(1,mix(tint,[68,107,103],.21));
         ctx.fillStyle = turf;
         ctx.fill(path);
+        if (island.flecks.length || island.accents.length) {
+          ctx.save();
+          ctx.clip(path);
+          for (const [index, fleck] of island.flecks.entries()) {
+            ctx.fillStyle = index % 3 === 1 ? '#fff9df8c' : '#732f251f';
+            ctx.fill(pathFor(clipCoast(fleck.map(rotate))));
+          }
+          for (const {kind, points} of island.accents) {
+            const projected = points.map(rotate);
+            if (kind === 'sand') {
+              ctx.fillStyle = mix(tint, [255, 249, 216], .81);
+              ctx.fill(pathFor(clipCoast(projected)));
+            } else {
+              ctx.strokeStyle = kind === 'light' ? '#fff7ddad' : '#27394756';
+              ctx.lineWidth = clamp(span * .034, .8, 2.1);
+              strokeOnSurface(projected);
+            }
+          }
+          ctx.restore();
+        }
         ctx.strokeStyle = selectedWorld ? '#fff3a9' : '#fff6d9e0';
         ctx.lineWidth = selectedWorld ? 2.15 : 1.15;
         ctx.stroke(path);
-        hits.push({ id:world.id,path, label:null,pin:null, x,y, viewDepth:view[2], span });
+        hits.push({world, id:world.id, path, label:null, pin:null, x, y, viewDepth:view[2], span,
+          bottom:Math.max(...vertices.map(py)) + relief});
       }
       const labels = [];
       for (const mark of hits) {
         if (mark.viewDepth < .23) continue;
-        const world = worlds.find(item => item.id === mark.id);
+        const {world} = mark;
         const size = clamp(mark.span*.68,13,32)*(.77 + .23*mark.viewDepth);
         drawPin(ctx,mark.x,mark.y,size,color(world.color),world.id === selected);
         mark.pin = [mark.x-size*.58,mark.y-size*1.51,size*1.16,size*1.6];
@@ -395,8 +566,13 @@ const ChickWorldGlobe = (() => {
         let label = world.name;
         while (ctx.measureText(label).width > 68 && label.length > 2) label = label.slice(0,-2) + '…';
         const w = ctx.measureText(label).width+13, h = 19;
-        const x = mark.x-w/2, y = mark.y+mark.span*.62;
+        const x = mark.x-w/2;
+        const y = mapShape(world) === 'chick' ? mark.y + mark.span * .62 : mark.bottom + 3;
+        if ([x, x + w].some(left => [y, y + h].some(top => Math.hypot(left - cx, top - cy) >= radius))) continue;
         if (placed.some(box=>x < box[0]+box[2]+3 && x+w+3 > box[0] && y < box[1]+box[3]+3 && y+h+3 > box[1])) continue;
+        if (hits.some(other => other !== mark && other.pin &&
+          x < other.pin[0] + other.pin[2] && x + w > other.pin[0] &&
+          y < other.pin[1] + other.pin[3] && y + h > other.pin[1])) continue;
         const rect = [x,y,w,h];
         ctx.fillStyle = isSelected ? '#fff0bc' : '#163e5ce3';
         ctx.beginPath();
@@ -669,6 +845,7 @@ const ChickWorldGlobe = (() => {
     resize();
 
     return {
+      updateWorld,
       destroy() {
         observer.disconnect();
         if (frame) cancelAnimationFrame(frame);
@@ -677,5 +854,5 @@ const ChickWorldGlobe = (() => {
     };
   }
 
-  return {mount, ensurePositions, capacity, color};
+  return {mount, ensurePositions, capacity, color, presets, mapShape, drawShapeIcon};
 })();

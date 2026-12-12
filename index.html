@@ -15,6 +15,36 @@
 .wi-sea .wi-world-target:focus-visible{opacity:1;outline:3px solid #184d70;outline-offset:4px}
 .wi-gesture{position:absolute;inset:auto 8px 10px;display:flex;justify-content:space-between;align-items:center;gap:6px;pointer-events:none;color:#244f63;font-size:12px}
 .wi-gesture span{background:#f4fdffe8;padding:3px 8px;border-radius:8px}
+.wi-shapes {
+  display:grid;
+  grid-template-columns:repeat(5,minmax(0,1fr));
+  gap:3px;
+  width:min(100%,420px);
+  padding:4px;
+  margin:12px auto 0;
+  border-radius:14px;
+  background:#e8f3f4;
+}
+.wi-shapes button {
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  gap:5px;
+  min-height:44px;
+  padding:4px 3px;
+  border:1px solid transparent;
+  border-radius:10px;
+  background:transparent;
+  color:#244f63;
+  font-size:14px;
+  white-space:nowrap;
+}
+.wi-shapes button:hover { background:#f5fcfd; }
+.wi-shapes button[aria-pressed="true"] { background:#fff; border-color:#84bac8; }
+.wi-shapes button canvas { width:24px; height:24px; }
+@media (max-width:470px) {
+  .wi-shapes button { flex-direction:column; gap:1px; min-height:48px; }
+}
 .wi-color-row{display:flex;align-items:center;justify-content:space-between;gap:12px}
 .wi-color-row #wiColor{width:46px;height:38px;padding:3px;margin:0}
 .wi-duplicate-dialog{border:1px solid #e3d199;padding:0}
@@ -242,20 +272,41 @@ function worldView({revealSelected=false} = {}){
   const selected = worlds.find(world => world.id === wiSelected) || worlds[0];
   wiSelected = selected?.id;
   const hint = ChickWorldGlobe.capacity(worlds) > 1 ? '滑动旋转 · 捏合缩放' : '滑动旋转';
+  const shapeButtons = ChickWorldGlobe.presets.map(({id,label}) =>
+    '<button type="button" data-wi-shape="'+id+'" aria-pressed="false">'+
+    '<canvas width="56" height="56" aria-hidden="true"></canvas>'+label+'</button>').join('');
+  const shapePicker = selected
+    ? '<div class="wi-shapes" role="group" aria-label="地图外形">'+shapeButtons+'</div>'
+    : '';
   p.innerHTML = '<div class="wi-sea" id="wiSea">'+
-    '<canvas role="img" aria-label="可旋转的蓝色球体，白色海浪间分布着带定位图钉的小鸡岛屿"></canvas>'+
+    '<canvas role="img" aria-label="可旋转的蓝色球体，白色海浪间分布着带定位图钉的世界岛屿"></canvas>'+
     '<div class="wi-sphere-target" aria-hidden="true"></div>'+
     '<div class="wi-world-buttons" role="group" aria-label="球体上的世界"></div>'+
     '<div class="wi-gesture"><span>'+hint+'</span><span>当前世界 '+worlds.length+'</span></div></div>'+
     '<button type="button" class="wi-entry" id="wiEnter"></button>'+
+    shapePicker+
     '<div class="wi-controls"><button type="button" id="wiRemove">删除世界</button>'+
     '<button type="button" id="wiAdd">添加世界</button></div>';
   const entry = $('wiEnter'), remove = $('wiRemove');
+  const choices = p.querySelectorAll('[data-wi-shape]');
+  let iconColor;
+  function showShape(world) {
+    const shape = ChickWorldGlobe.mapShape(world);
+    for (const button of choices) {
+      const id = button.dataset.wiShape;
+      button.setAttribute('aria-pressed',String(id === shape));
+      if (iconColor !== world.color) {
+        ChickWorldGlobe.drawShapeIcon(button.querySelector('canvas'),id,world.color);
+      }
+    }
+    iconColor = world.color;
+  }
   function select(id){
     wiSelected = id;
-    const world = worlds.find(item => item.id === id);
+    const world = wiState.worlds.find(item => item.id === id);
     entry.innerHTML = world ? wiIcon(ChickWorldGlobe.color(world.color))+esc(world.name)+' · 点击进入' : '暂无世界';
     entry.disabled = remove.disabled = !world;
+    if (world) showShape(world);
   }
   function open(id){
     if (id !== undefined) location.hash = 'world-'+encodeURIComponent(id);
@@ -267,6 +318,21 @@ function worldView({revealSelected=false} = {}){
   wiGlobe = ChickWorldGlobe.mount($('wiSea'),worlds,{
     camera:wiCamera, selected:wiSelected, revealSelected, onSelect:select, onOpen:open
   });
+  for (const button of choices) {
+    button.onclick = () => {
+      const mapShape = button.dataset.wiShape;
+      const index = wiState.worlds.findIndex(world => world.id === wiSelected);
+      const world = wiState.worlds[index];
+      if (!world || ChickWorldGlobe.mapShape(world) === mapShape) return;
+      const updatedWorld = {...world,mapShape};
+      const updatedWorlds = wiState.worlds.slice();
+      updatedWorlds[index] = updatedWorld;
+      if (wiPersist({...wiState,worlds:updatedWorlds})) {
+        wiGlobe.updateWorld(updatedWorld);
+        showShape(updatedWorld);
+      }
+    };
+  }
 }
 function wiDirty(){return wiDraft!==null&&JSON.stringify(wiDraft)!==wiSaved}
 function wiMark(){let b=$('wiCheck');if(b)b.classList.toggle('dirty',wiDirty())}
