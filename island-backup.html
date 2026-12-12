@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="zh">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>备份小鸡岛资料</title>
+  <style>
+    body { margin: 0; background: #f7fbef; color: #354532; font: 17px/1.5 system-ui; }
+    main { max-width: 34rem; margin: 10vh auto; padding: 24px; }
+    button { padding: 12px 18px; color: white; background: #477a30; border: 0; border-radius: 10px; font: inherit; cursor: pointer; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>备份小鸡岛资料</h1>
+    <p>下载当前浏览器里的记忆岛题库和进度、宝宝巴士资料和站台，以及世界岛屿内容。</p>
+    <button id="download" type="button">下载资料备份</button>
+    <section id="cleanup" hidden>
+      <p>在私密版导入备份并确认资料齐全后，可以清理这个浏览器里的公开版小岛资料。</p>
+      <button id="remove" type="button">清理这个浏览器的公开版资料</button>
+    </section>
+    <p id="status" role="status"></p>
+    <a href="./">返回公开版小鸡岛</a>
+  </main>
+  <script>
+    const keys = [
+      'chick-v1',
+      'chick-bus-v1',
+      'chick-stations-v1',
+      'chick-station-order-v2',
+      'chick-bus-management-v1',
+      'chick-world-v2'
+    ];
+    const status = document.getElementById('status');
+    const cleanup = document.getElementById('cleanup');
+    let backupSnapshot;
+
+    document.getElementById('download').onclick = () => {
+      backupSnapshot = null;
+      cleanup.hidden = true;
+      try {
+        const storage = {};
+        const snapshot = new Map();
+        for (const key of keys) {
+          const value = localStorage.getItem(key);
+          snapshot.set(key, value);
+          if (value !== null) storage[key] = JSON.parse(value);
+        }
+        if (Object.keys(storage).length === 0) {
+          status.textContent = '这个浏览器还没有保存过小鸡岛资料。请用你平时添加资料的浏览器打开这页。';
+          return;
+        }
+        const backup = { format: 'chick-island-content', version: 1, storage };
+        const url = URL.createObjectURL(new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' }));
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = '小鸡岛资料备份.json';
+        document.body.append(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        backupSnapshot = snapshot;
+        cleanup.hidden = false;
+        status.textContent = '备份已下载，可以用这个文件搬到私密版。';
+      } catch {
+        status.textContent = '暂时无法读取资料，请保留当前浏览器里的数据再试。';
+      }
+    };
+
+    document.getElementById('remove').onclick = () => {
+      if (!backupSnapshot || !confirm('已在私密版核对资料，并保留了下载的备份文件吗？确认后将清理这个浏览器里的公开版小岛资料。')) return;
+      const removed = new Map();
+      try {
+        for (const [key, value] of backupSnapshot) {
+          if (localStorage.getItem(key) !== value) {
+            status.textContent = '下载备份后资料有过变化，请重新下载并核对新备份。';
+            backupSnapshot = null;
+            cleanup.hidden = true;
+            return;
+          }
+        }
+        for (const [key, value] of backupSnapshot) {
+          if (value === null) continue;
+          localStorage.removeItem(key);
+          removed.set(key, value);
+        }
+        backupSnapshot = null;
+        cleanup.hidden = true;
+        status.textContent = '这个浏览器的公开版资料已清理。请刷新其他打开的公开版小鸡岛页面。';
+      } catch {
+        for (const [key, value] of removed) localStorage.setItem(key, value);
+        status.textContent = '资料清理没有完成。请保留下载的备份。';
+      }
+    };
+  </script>
+</body>
+</html>
