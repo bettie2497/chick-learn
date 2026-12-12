@@ -1,0 +1,681 @@
+/* Rotatable world map for the existing Chick Learn world routes. */
+'use strict';
+
+const ChickWorldGlobe = (() => {
+  const clamp = (value, low, high) => Math.max(low, Math.min(high, value));
+  const dot = (a, b) => a[0]*b[0] + a[1]*b[1] + a[2]*b[2];
+  const cross = (a, b) => [a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]];
+  const unit = v => {
+    const length = Math.hypot(...v);
+    return v.map(n => n / length);
+  };
+  const neutral = [0, 0, 0, 1];
+  const worldNorth = [0, 1, 0];
+  const forward = [0, 0, 1];
+
+  const firstPositions = [
+    [-.44, .25, .86], [.43, .37, .82], [.13, -.47, .88],
+    [-.43, -.30, -.85], [.47, .24, -.85], [-.20, .71, -.67]
+  ].map(unit);
+
+  // Keep positions from earlier visits. Old flat-map records have no globe position.
+  function ensurePositions(worlds) {
+    const assigned = [];
+    for (const world of worlds) {
+      const previous = world.globePosition;
+      if (!Array.isArray(previous) || previous.length !== 3 ||
+          !previous.every(Number.isFinite) || Math.abs(Math.hypot(...previous)-1) > .00001 ||
+          assigned.some(position => dot(position,previous) > .999)) {
+        delete world.globePosition;
+        continue;
+      }
+      assigned.push(previous);
+    }
+    for (const [i, world] of worlds.entries()) {
+      if (world.globePosition) continue;
+      const preferred = firstPositions[i];
+      world.globePosition = preferred && assigned.every(position => dot(position,preferred) < .78)
+        ? preferred : anchorForNewWorld(assigned);
+      assigned.push(world.globePosition);
+    }
+  }
+
+  function quaternion(axis, angle) {
+    const sine = Math.sin(angle / 2);
+    return [...axis.map(part => part * sine), Math.cos(angle / 2)];
+  }
+
+  function compose(a, b) {
+    const [ax, ay, az, aw] = a;
+    const [bx, by, bz, bw] = b;
+    return unit([
+      aw*bx + ax*bw + ay*bz - az*by,
+      aw*by - ax*bz + ay*bw + az*bx,
+      aw*bz + ax*by - ay*bx + az*bw,
+      aw*bw - ax*bx - ay*by - az*bz
+    ]);
+  }
+
+  function anchorForNewWorld(positions) {
+    const goldenAngle = Math.PI * (3 - Math.sqrt(5));
+    const samples = Math.max(640, positions.length * 16);
+    let best, bestScore = Infinity;
+    for (let i = 0; i < samples; i++) {
+      const y = 1 - 2 * (i + .5) / samples;
+      const r = Math.sqrt(1 - y*y);
+      const angle = i * goldenAngle;
+      const p = [r*Math.cos(angle), y, r*Math.sin(angle)];
+      let score = -1;
+      for (const position of positions) score = Math.max(score, dot(p, position));
+      if (score < bestScore) {
+        bestScore = score;
+        best = p;
+      }
+    }
+    return best;
+  }
+
+  function outline() {
+    const curves = [
+      [88,87,116,51,156,40], [166,6,205,8,208,33], [230,23,248,42,236,55],
+      [278,79,280,112,277,139], [328,119,353,162,319,186], [335,216,308,237,286,231],
+      [278,266,251,290,232,299], [268,317,240,341,221,328], [199,348,185,323,185,310],
+      [173,310,161,310,149,310], [139,347,112,344,111,328], [79,338,71,310,105,299],
+      [67,277,53,251,51,231], [17,231,8,201,25,181], [-3,147,46,117,93,136]
+    ];
+    const points = [];
+    let x = 93, y = 136;
+    for (const [x1,y1,x2,y2,x3,y3] of curves) {
+      for (let i = 0; i < 8; i++) {
+        const t = i / 8, s = 1 - t;
+        points.push([
+          (s*s*s*x + 3*s*s*t*x1 + 3*s*t*t*x2 + t*t*t*x3 - 171) / 172,
+          (174 - (s*s*s*y + 3*s*s*t*y1 + 3*s*t*t*y2 + t*t*t*y3)) / 172
+        ]);
+      }
+      x = x3;
+      y = y3;
+    }
+    const extent = Math.max(...points.map(p => Math.hypot(...p)));
+    return points.map(p => p.map(v => v / extent));
+  }
+  const chick = outline();
+
+  function tangentFrame(center) {
+    const east = unit(cross(Math.abs(center[1]) < .98 ? worldNorth : forward, center));
+    return [east, cross(center, east)];
+  }
+
+  function onSurface(center, east, north, x, y) {
+    const angle = Math.hypot(x, y);
+    const k = angle ? Math.sin(angle) / angle : 1;
+    return center.map((n, i) => n * Math.cos(angle) + k * (x*east[i] + y*north[i]));
+  }
+
+  function makeOcean() {
+    const tile = document.createElement('canvas');
+    tile.width = tile.height = 500;
+    const pen = tile.getContext('2d');
+    const raster = pen.createImageData(tile.width, tile.height);
+    const r = tile.width / 2;
+    const light = unit([-.58, .72, .72]);
+    for (let y = 0; y < tile.height; y++) {
+      for (let x = 0; x < tile.width; x++) {
+        const px = (x+.5-r)/r, py = (r-y-.5)/r, q = px*px + py*py;
+        if (q > 1) continue;
+        const z = Math.sqrt(1-q);
+        const direct = Math.max(0, dot([px,py,z], light));
+        const rim = Math.pow(1-z, 3);
+        const shine = Math.pow(Math.max(0, dot([px,py,z], unitHighlight)), 32);
+        const grain = ((x*73 ^ y*109) % 11 - 5) / 3.8;
+        const i = (y * tile.width + x)*4;
+        raster.data[i] = 12 + 45*direct + 28*rim + 20*shine + grain;
+        raster.data[i+1] = 72 + 113*direct + 72*rim + 24*shine + grain;
+        raster.data[i+2] = 132 + 96*direct + 49*rim + 22*shine + grain;
+        raster.data[i+3] = Math.round(255*clamp((1-Math.sqrt(q))*r, 0, 1));
+      }
+    }
+    pen.putImageData(raster, 0, 0);
+    return tile;
+  }
+
+  const unitHighlight = unit([-.34, .49, .80]);
+  let ocean;
+
+  function makeWaves() {
+    return Array.from({length: 122}, (_, i) => {
+      const y = 1 - 2*(i+.5)/122;
+      const r = Math.sqrt(1-y*y), turn = i * Math.PI*(3-Math.sqrt(5));
+      const center = [r*Math.cos(turn), y, r*Math.sin(turn)];
+      const [east, north] = tangentFrame(center);
+      const spread = .075 + (i*37%13)/150;
+      const strokes = [];
+      for (let k = 0; k < (i%3 === 0 ? 2 : 1); k++) {
+        strokes.push(Array.from({length: 15}, (_, j) => {
+          const t = j/14;
+          const x = (t-.5)*spread*(k ? .74 : 1) + k*.031;
+          const wave = Math.sin(t*2*Math.PI+.44)*.012 + k*.035;
+          return onSurface(center, east, north, x, wave);
+        }));
+      }
+      return { center, strokes, opacity: .31 + (i*17%12)/24 };
+    });
+  }
+  const waves = makeWaves();
+
+  function mix(hex, target, share) {
+    const from = [1,3,5].map(i => parseInt(hex.slice(i,i+2), 16));
+    return 'rgb(' + from.map((v, i) => Math.round(v + (target[i]-v)*share)).join(',') + ')';
+  }
+
+  function drawPin(pen, x, y, size, hex, active = false) {
+    pen.save();
+    pen.translate(x,y);
+    pen.scale(size/26, size/26);
+    pen.fillStyle = '#19475f48';
+    pen.beginPath();
+    pen.ellipse(0, 0, 8, 2.9, 0, 0, Math.PI*2);
+    pen.fill();
+    const pin = new Path2D('M0 0 C-4 -9 -13 -15 -13 -25 A13 13 0 1 1 13 -25 C13 -15 4 -9 0 0Z');
+    const shade = pen.createLinearGradient(-11,-35,11,-8);
+    shade.addColorStop(0, mix(hex,[255,255,255],.30));
+    shade.addColorStop(.43, hex);
+    shade.addColorStop(1, mix(hex,[48,39,59],.33));
+    pen.fillStyle = shade;
+    pen.fill(pin);
+    pen.strokeStyle = active ? '#fff9db' : '#fffbecdf';
+    pen.lineWidth = active ? 1.8 : 1.1;
+    pen.stroke(pin);
+    pen.fillStyle = '#fff9e9';
+    pen.beginPath();
+    pen.arc(0,-25,4.5,0,Math.PI*2);
+    pen.fill();
+    pen.fillStyle = '#ffffffbf';
+    pen.beginPath();
+    pen.ellipse(-5.1,-32.9,3.1,1.25,-.65,0,Math.PI*2);
+    pen.fill();
+    pen.restore();
+  }
+
+  function clipCoast(vertices) {
+    const visible = [];
+    for (let i = 0; i < vertices.length; i++) {
+      const a = vertices[(i+vertices.length-1)%vertices.length];
+      const b = vertices[i];
+      if ((a[2] >= 0) !== (b[2] >= 0)) {
+        const t = a[2] / (a[2]-b[2]);
+        visible.push(unit([a[0] + (b[0]-a[0])*t, a[1] + (b[1]-a[1])*t, 0]));
+      }
+      if (b[2] >= 0) visible.push(b);
+    }
+    return visible;
+  }
+
+  function color(value) {
+    return typeof value === 'string' && /^#[a-f0-9]{6}$/i.test(value) ? value : '#f65a58';
+  }
+
+  function capacity(worlds) {
+    return Math.max(1,Math.ceil(worlds.length/5));
+  }
+
+  function mount(stage, worlds, options) {
+    const canvas = stage.querySelector('canvas');
+    const sphereTarget = stage.querySelector('.wi-sphere-target');
+    const worldButtons = stage.querySelector('.wi-world-buttons');
+    const ctx = canvas.getContext('2d');
+    const hitContext = document.createElement('canvas').getContext('2d');
+    const prefersReducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    let selected = options.selected;
+    let rotation = options.camera?.rotation || neutral;
+    const maximumZoom = capacity(worlds);
+    let zoom = options.camera ? clamp(options.camera.zoom,1,Math.max(options.camera.tier,maximumZoom)) : maximumZoom;
+    let scaleTween = null;
+    if (options.camera && options.camera.tier !== maximumZoom) {
+      if (prefersReducedMotion) zoom = maximumZoom;
+      else scaleTween = {from:zoom,to:maximumZoom,start:performance.now()};
+    }
+    ocean ||= makeOcean();
+
+    let trackpadPinch = null;
+    let width = 0, height = 0, dpr = 1, frame = 0;
+    let hits = [];
+    let landRadius = 0;
+    let islands = [];
+
+    let lastTap = null, gesture = null;
+    const pointers = new Map();
+    const targets = new Map();
+    const tier = () => maximumZoom;
+    const globeDiameter = () => Math.min((width-20)/3, (height-28)/3, height*.326)*zoom;
+    const globeCenterY = () => height*.475;
+
+    function rotate(v) {
+      const [x, y, z, w] = rotation;
+      const t = cross([x, y, z], v).map(n => n * 2);
+      const u = cross([x, y, z], t);
+      return v.map((n, i) => n + w*t[i] + u[i]);
+    }
+
+    function faceWorld(world) {
+      const at = rotate(world.globePosition);
+      const axis = cross(at, forward);
+      if (Math.hypot(...axis) > 1e-7) rotation = compose(quaternion(unit(axis), Math.acos(clamp(at[2], -1, 1))), rotation);
+      else if (at[2] < 0) rotation = compose(quaternion(worldNorth, Math.PI), rotation);
+    }
+
+    function updateIslands() {
+      let closest = -1;
+      for (let i = 0; i < worlds.length; i++) {
+        for (let j = 0; j < i; j++) {
+          closest = Math.max(closest, dot(worlds[i].globePosition, worlds[j].globePosition));
+        }
+      }
+      landRadius = Math.min(.278, .42 * Math.acos(clamp(closest, -1, 1)));
+      islands = worlds.map(world => {
+        const [east, north] = tangentFrame(world.globePosition);
+        return { world, coast: chick.map(([x,y]) => onSurface(world.globePosition, east, north, x*landRadius, y*landRadius)) };
+      });
+    }
+
+    function drawScene(time) {
+      frame = 0;
+      if (!width || !height) return;
+      if (pointers.size === 2) applyPairMotion();
+      if (scaleTween) {
+        const t = clamp((time-scaleTween.start)/450,0,1);
+        zoom = scaleTween.from + (scaleTween.to-scaleTween.from)*(1-Math.pow(1-t,3));
+        if (t < 1) requestDraw();
+        else scaleTween = null;
+      }
+      ctx.clearRect(0,0,width,height);
+      const diameter = globeDiameter();
+      const radius = diameter/2;
+      const cx = width/2, cy = globeCenterY();
+      const mask = 'circle('+radius.toFixed(2)+'px at 50% 47.5%)';
+      if (sphereTarget.style.clipPath !== mask) sphereTarget.style.clipPath = mask;
+      const px = v => cx + v[0]*radius;
+      const py = v => cy - v[1]*radius;
+      const pathFor = vertices => {
+        const p = new Path2D();
+        if (!vertices.length) return p;
+        p.moveTo(px(vertices[0]),py(vertices[0]));
+        for (let i = 1; i < vertices.length; i++) p.lineTo(px(vertices[i]),py(vertices[i]));
+        p.closePath();
+        return p;
+      };
+
+      ctx.save();
+      ctx.translate(cx, cy+radius*.98+11);
+      ctx.scale(1,.21);
+      const shadow = ctx.createRadialGradient(4,0,radius*.04,4,0,radius*.89);
+      shadow.addColorStop(0,'#2f6e9561');
+      shadow.addColorStop(.57,'#35789d30');
+      shadow.addColorStop(1,'#35789d00');
+      ctx.fillStyle = shadow;
+      ctx.fillRect(-radius,-radius,radius*2,radius*2);
+      ctx.restore();
+
+      ctx.drawImage(ocean,cx-radius,cy-radius,diameter,diameter);
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(cx,cy,Math.max(0,radius-.25),0,Math.PI*2);
+      ctx.clip();
+      const rim = ctx.createLinearGradient(cx-radius,cy-radius,cx+radius,cy+radius);
+      rim.addColorStop(0,'#f4ffffc7');
+      rim.addColorStop(.52,'#b8f5ff39');
+      rim.addColorStop(1,'#93e4f172');
+      ctx.strokeStyle = rim;
+      ctx.lineWidth = 2.3;
+      ctx.stroke();
+
+      ctx.lineCap = 'round';
+      for (const wave of waves) {
+        const depth = rotate(wave.center)[2];
+        if (depth < .034) continue;
+        ctx.strokeStyle = 'rgba(246, 253, 255,' + (wave.opacity * clamp(depth*2.1,0,1)) + ')';
+        ctx.lineWidth = clamp(radius*.0105,.7,1.85);
+        for (const stroke of wave.strokes) {
+          const vertices = stroke.map(rotate);
+          ctx.beginPath();
+          ctx.moveTo(px(vertices[0]),py(vertices[0]));
+          for (let i = 1; i < vertices.length; i++) ctx.lineTo(px(vertices[i]),py(vertices[i]));
+          ctx.stroke();
+        }
+      }
+
+      const views = islands.map(island => ({...island, view:rotate(island.world.globePosition)})).sort((a,b)=>a.view[2]-b.view[2]);
+      const hiddenDepth = -Math.sin(landRadius);
+      hits = [];
+      for (const island of views) {
+        const {world, view} = island;
+        if (view[2] < hiddenDepth) continue;
+        const vertices = clipCoast(island.coast.map(rotate));
+        if (vertices.length < 3) continue;
+        const path = pathFor(vertices);
+        const x = px(view), y = py(view);
+        const span = radius * landRadius;
+        const tint = color(world.color);
+        const selectedWorld = world.id === selected;
+        ctx.save();
+        ctx.translate(0,clamp(span*.085,1.4,5));
+        ctx.fillStyle = mix(tint,[72,68,64],.57);
+        ctx.fill(path);
+        ctx.strokeStyle = '#113d5a5e';
+        ctx.lineWidth = clamp(span*.05,1,2.7);
+        ctx.stroke(path);
+        ctx.restore();
+
+        const turf = ctx.createLinearGradient(x-span*.35,y-span,x+span*.45,y+span);
+        turf.addColorStop(0,mix(tint,[255,253,212],.59));
+        turf.addColorStop(.58,mix(tint,[255,247,217],.25));
+        turf.addColorStop(1,mix(tint,[68,107,103],.21));
+        ctx.fillStyle = turf;
+        ctx.fill(path);
+        ctx.strokeStyle = selectedWorld ? '#fff3a9' : '#fff6d9e0';
+        ctx.lineWidth = selectedWorld ? 2.15 : 1.15;
+        ctx.stroke(path);
+        hits.push({ id:world.id,path, label:null,pin:null, x,y, viewDepth:view[2], span });
+      }
+      const labels = [];
+      for (const mark of hits) {
+        if (mark.viewDepth < .23) continue;
+        const world = worlds.find(item => item.id === mark.id);
+        const size = clamp(mark.span*.68,13,32)*(.77 + .23*mark.viewDepth);
+        drawPin(ctx,mark.x,mark.y,size,color(world.color),world.id === selected);
+        mark.pin = [mark.x-size*.58,mark.y-size*1.51,size*1.16,size*1.6];
+        if (mark.viewDepth > .55) labels.push({mark,world});
+      }
+      labels.sort((a,b) => Number(b.world.id === selected)-Number(a.world.id === selected) || b.mark.viewDepth-a.mark.viewDepth);
+      const placed = [];
+      for (const {mark,world} of labels) {
+        const isSelected = world.id === selected;
+        const fontSize = isSelected ? 12 : 11;
+        ctx.font = (isSelected?'700 ':'600 ') + fontSize + 'px system-ui, "PingFang SC", sans-serif';
+        let label = world.name;
+        while (ctx.measureText(label).width > 68 && label.length > 2) label = label.slice(0,-2) + '…';
+        const w = ctx.measureText(label).width+13, h = 19;
+        const x = mark.x-w/2, y = mark.y+mark.span*.62;
+        if (placed.some(box=>x < box[0]+box[2]+3 && x+w+3 > box[0] && y < box[1]+box[3]+3 && y+h+3 > box[1])) continue;
+        const rect = [x,y,w,h];
+        ctx.fillStyle = isSelected ? '#fff0bc' : '#163e5ce3';
+        ctx.beginPath();
+        ctx.roundRect(...rect,6);
+        ctx.fill();
+        ctx.fillStyle = isSelected ? '#614523' : '#f8fdff';
+        ctx.textBaseline = 'middle';
+        ctx.textAlign = 'center';
+        ctx.fillText(label,mark.x,y+h/2+.25);
+        placed.push(rect);
+        mark.label = rect;
+      }
+      ctx.restore();
+      for (const island of views) {
+        const button = targets.get(island.world.id);
+        if (!button) continue;
+        const mark = hits.find(mark => mark.id === island.world.id);
+        button.style.left = px(island.view) + 'px';
+        button.style.top = (py(island.view) - (mark?.pin?.[3] || 0)*.35) + 'px';
+      }
+    }
+
+    function requestDraw() {
+      if (!frame) frame = requestAnimationFrame(drawScene);
+    }
+
+    function resize() {
+      const rect = stage.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      width = rect.width;
+      height = rect.height;
+      dpr = Math.min(2,window.devicePixelRatio || 1);
+      canvas.width = Math.round(width*dpr);
+      canvas.height = Math.round(height*dpr);
+      ctx.setTransform(dpr,0,0,dpr,0,0);
+      requestDraw();
+    }
+
+    function addWorldTargets() {
+      for (const world of worlds) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'wi-world-target';
+        button.setAttribute('aria-label',world.name);
+        button.setAttribute('aria-pressed',String(world.id === selected));
+        button.addEventListener('focus', () => {
+          const [x,y,depth] = rotate(world.globePosition);
+          const radius = globeDiameter()/2;
+          if (depth < .64 || Math.abs(x)*radius > width/2-30 || Math.abs(y)*radius > height*.45-32) faceWorld(world);
+          requestDraw();
+        });
+        button.addEventListener('click', () => selectWorld(world.id));
+        targets.set(world.id,button);
+        worldButtons.append(button);
+      }
+    }
+
+    function selectWorld(id) {
+      selected = id;
+      for (const [worldId,button] of targets) button.setAttribute('aria-pressed',String(worldId === selected));
+      options.onSelect(id);
+      requestDraw();
+    }
+
+    function localPoint(event) {
+      const rect = stage.getBoundingClientRect();
+      return {x:event.clientX-rect.left,y:event.clientY-rect.top};
+    }
+
+    function insideGlobe(point) {
+      return Math.hypot(point.x-width/2,point.y-globeCenterY()) <= globeDiameter()/2;
+    }
+
+    function includesPoint(box, at) {
+      return box && at.x >= box[0] && at.x <= box[0]+box[2] && at.y >= box[1] && at.y <= box[1]+box[3];
+    }
+
+    function hitWorld(at, isTouch) {
+      const foremost = [...hits].reverse();
+      for (const hit of foremost) if (includesPoint(hit.pin,at) || includesPoint(hit.label,at)) return hit.id;
+      for (const hit of foremost) if (hitContext.isPointInPath(hit.path,at.x,at.y)) return hit.id;
+      let nearest = undefined, distance = isTouch ? 22 : 0;
+      for (const hit of foremost) {
+        if (!hit.pin) continue;
+        const d = Math.hypot(hit.x-at.x,hit.y-hit.pin[3]*.37-at.y);
+        if (d < distance) {
+          distance = d;
+          nearest = hit.id;
+        }
+      }
+      return nearest;
+    }
+
+    function rotateBy(dx, dy) {
+      if (!dx && !dy) return;
+      const sensitivity = Math.PI / Math.max(170, Math.min(width,height)*.63);
+      const move = [dy,dx,0];
+      rotation = compose(quaternion(unit(move), Math.hypot(dx,dy)*sensitivity),rotation);
+    }
+
+    function pairGeometry() {
+      const [a,b] = pointers.values();
+      return { x:(a.x+b.x)/2, y:(a.y+b.y)/2, distance:Math.max(1,Math.hypot(a.x-b.x,a.y-b.y)) };
+    }
+
+    function applyPairMotion() {
+      for (const point of pointers.values()) {
+        if (!insideGlobe(point)) {
+          gesture.pair = null;
+          return;
+        }
+      }
+      const pair = gesture.pair;
+      const next = pairGeometry();
+      if (!pair) {
+        gesture.pair = {last:next,distance:next.distance,zoom};
+        return;
+      }
+      rotateBy(next.x-pair.last.x,next.y-pair.last.y);
+      zoom = clamp(pair.zoom*next.distance/pair.distance,1,tier());
+      pair.last = next;
+    }
+
+    sphereTarget.addEventListener('pointerdown', event => {
+      if (event.button !== 0 || pointers.size === 2) return;
+      const first = pointers.size === 0;
+      if (first) trackpadPinch = null;
+      if (first && frame) {
+        cancelAnimationFrame(frame);
+        drawScene(performance.now());
+      }
+      const at = localPoint(event);
+      if (!insideGlobe(at)) return;
+      pointers.set(event.pointerId,at);
+      sphereTarget.setPointerCapture(event.pointerId);
+      if (first) gesture = {start:at,last:at,id:hitWorld(at,event.pointerType === 'touch'),moved:false};
+      else {
+        gesture.moved = true;
+        scaleTween = null;
+        zoom = clamp(zoom,1,tier());
+        const pair = pairGeometry();
+        gesture.pair = {last:pair,distance:pair.distance,zoom};
+        lastTap = null;
+        stage.dataset.dragging = '';
+        requestDraw();
+      }
+    });
+
+    sphereTarget.addEventListener('pointermove', event => {
+      if (!pointers.has(event.pointerId)) return;
+      const at = localPoint(event);
+      const inside = insideGlobe(at);
+      pointers.set(event.pointerId,at);
+      if (!inside) {
+        gesture.moved = true;
+        gesture.last = null;
+        gesture.pair = null;
+        lastTap = null;
+        return;
+      }
+      if (pointers.size === 2) {
+        requestDraw();
+        return;
+      }
+      if (!gesture.moved && Math.hypot(at.x-gesture.start.x,at.y-gesture.start.y) > 5) {
+        gesture.moved = true;
+        stage.dataset.dragging = '';
+        lastTap = null;
+      }
+      if (gesture.moved) {
+        if (gesture.last) rotateBy(at.x-gesture.last.x,at.y-gesture.last.y);
+        gesture.last = at;
+        requestDraw();
+      }
+    });
+
+    function endPointer(event) {
+      if (!pointers.has(event.pointerId)) return;
+      if (pointers.size === 2) {
+        if (event.type === 'pointerup') pointers.set(event.pointerId,localPoint(event));
+        applyPairMotion();
+        requestDraw();
+      }
+      pointers.delete(event.pointerId);
+      if (pointers.size) {
+        const remaining = pointers.values().next().value;
+        gesture.last = insideGlobe(remaining) ? remaining : null;
+        return;
+      }
+      delete stage.dataset.dragging;
+      if (event.type === 'pointerup' && !gesture.moved && gesture.id !== undefined && insideGlobe(localPoint(event))) {
+        const id = gesture.id;
+        const at = localPoint(event);
+        const now = performance.now();
+        selectWorld(id);
+        if (lastTap?.id === id && now-lastTap.time < 430 && Math.hypot(at.x-lastTap.x,at.y-lastTap.y) < 58) {
+          lastTap = null;
+          options.onOpen(id);
+        } else lastTap = {...at,id,time:now};
+      } else if (!gesture.moved) lastTap = null;
+      gesture = null;
+    }
+    sphereTarget.addEventListener('pointerup',endPointer);
+    sphereTarget.addEventListener('pointercancel',endPointer);
+    sphereTarget.addEventListener('lostpointercapture',endPointer);
+
+    function zoomFromTrackpad(value) {
+      scaleTween = null;
+      zoom = clamp(value,1,tier());
+      requestDraw();
+    }
+
+    sphereTarget.addEventListener('wheel', event => {
+      if (!insideGlobe(localPoint(event))) return;
+      const mode = event.deltaMode;
+      const dx = event.deltaX * (mode === 1 ? 16 : mode === 2 ? width : 1);
+      const dy = event.deltaY * (mode === 1 ? 16 : mode === 2 ? height : 1);
+      if (!dx && !dy) return;
+      event.preventDefault();
+      if (pointers.size || trackpadPinch !== null) return;
+      if (event.ctrlKey) {
+        lastTap = null;
+        zoomFromTrackpad(zoom*Math.exp(-clamp(dy,-150,150)*.01));
+        return;
+      }
+      lastTap = null;
+      rotateBy(-clamp(dx,-170,170),-clamp(dy,-170,170));
+      requestDraw();
+    }, {passive:false});
+
+    function webKitPinchInside(event) {
+      // When WebKit doesn't expose a position, the clipped target scopes the gesture.
+      return !Number.isFinite(event.clientX) || !Number.isFinite(event.clientY) || insideGlobe(localPoint(event));
+    }
+
+    sphereTarget.addEventListener('gesturestart', event => {
+      if (pointers.size || !webKitPinchInside(event)) return;
+      event.preventDefault();
+      lastTap = null;
+      scaleTween = null;
+      trackpadPinch = clamp(zoom,1,tier());
+    }, {passive:false});
+    sphereTarget.addEventListener('gesturechange', event => {
+      if (trackpadPinch === null || !webKitPinchInside(event)) return;
+      event.preventDefault();
+      if (Number.isFinite(event.scale) && event.scale > 0) zoomFromTrackpad(trackpadPinch*event.scale);
+    }, {passive:false});
+    sphereTarget.addEventListener('gestureend', event => {
+      if (trackpadPinch === null) return;
+      event.preventDefault();
+      trackpadPinch = null;
+    }, {passive:false});
+
+    stage.addEventListener('keydown', event => {
+      const steps = {ArrowLeft:[-24,0],ArrowRight:[24,0],ArrowUp:[0,-24],ArrowDown:[0,24]};
+      if (!steps[event.key]) return;
+      event.preventDefault();
+      rotateBy(...steps[event.key]);
+      requestDraw();
+    });
+
+    if (options.revealSelected) {
+      const world = worlds.find(item => item.id === selected);
+      if (world && rotate(world.globePosition)[2] < .57) faceWorld(world);
+    }
+    updateIslands();
+    addWorldTargets();
+    const observer = new ResizeObserver(resize);
+    observer.observe(stage);
+    resize();
+
+    return {
+      destroy() {
+        observer.disconnect();
+        if (frame) cancelAnimationFrame(frame);
+        return {rotation,zoom,tier:maximumZoom};
+      }
+    };
+  }
+
+  return {mount, ensurePositions, capacity, color};
+})();
