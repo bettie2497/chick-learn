@@ -411,16 +411,12 @@ const ChickWorldGlobe = (() => {
     const hitContext = document.createElement('canvas').getContext('2d');
     const textureBuffer = document.createElement('canvas');
     const texturePen = textureBuffer.getContext('2d');
-    const prefersReducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
     let selected = options.selected;
     let rotation = options.camera?.rotation || neutral;
-    const maximumZoom = capacity(worlds);
-    let zoom = options.camera ? clamp(options.camera.zoom,1,Math.max(options.camera.tier,maximumZoom)) : maximumZoom;
-    let scaleTween = null;
-    if (options.camera && options.camera.tier !== maximumZoom) {
-      if (prefersReducedMotion) zoom = maximumZoom;
-      else scaleTween = {from:zoom,to:maximumZoom,start:performance.now()};
-    }
+    // The zoom is a fraction of the largest globe that fits on screen.
+    const minimumZoom = capacity(worlds) === 1 ? 1 : 1/3;
+    const clampZoom = value => clamp(value,minimumZoom,1);
+    let zoom = clampZoom(options.camera?.zoom ?? 1);
     ocean ||= makeOcean();
 
     let trackpadPinch = null;
@@ -432,8 +428,7 @@ const ChickWorldGlobe = (() => {
     let lastTap = null, gesture = null;
     const pointers = new Map();
     const targets = new Map();
-    const tier = () => maximumZoom;
-    const globeDiameter = () => Math.min((width-20)/3, (height-28)/3, height*.326)*zoom;
+    const globeDiameter = () => Math.max(0, Math.min(width-20,height-28,height*.95))*zoom;
     const globeCenterY = () => height*.475;
 
     function rotate(v) {
@@ -483,16 +478,10 @@ const ChickWorldGlobe = (() => {
       requestDraw();
     }
 
-    function drawScene(time) {
+    function drawScene() {
       frame = 0;
       if (!width || !height) return;
       if (pointers.size === 2) applyPairMotion();
-      if (scaleTween) {
-        const t = clamp((time-scaleTween.start)/450,0,1);
-        zoom = scaleTween.from + (scaleTween.to-scaleTween.from)*(1-Math.pow(1-t,3));
-        if (t < 1) requestDraw();
-        else scaleTween = null;
-      }
       ctx.clearRect(0,0,width,height);
       const diameter = globeDiameter();
       const radius = diameter/2;
@@ -814,7 +803,7 @@ const ChickWorldGlobe = (() => {
         return;
       }
       rotateBy(next.x-pair.last.x,next.y-pair.last.y);
-      zoom = clamp(pair.zoom*next.distance/pair.distance,1,tier());
+      zoom = clampZoom(pair.zoom*next.distance/pair.distance);
       pair.last = next;
     }
 
@@ -824,7 +813,7 @@ const ChickWorldGlobe = (() => {
       if (first) trackpadPinch = null;
       if (first && frame) {
         cancelAnimationFrame(frame);
-        drawScene(performance.now());
+        drawScene();
       }
       const at = localPoint(event);
       if (!insideGlobe(at)) return;
@@ -833,8 +822,6 @@ const ChickWorldGlobe = (() => {
       if (first) gesture = {start:at,last:at,id:hitWorld(at,event.pointerType === 'touch'),moved:false};
       else {
         gesture.moved = true;
-        scaleTween = null;
-        zoom = clamp(zoom,1,tier());
         const pair = pairGeometry();
         gesture.pair = {last:pair,distance:pair.distance,zoom};
         lastTap = null;
@@ -902,8 +889,7 @@ const ChickWorldGlobe = (() => {
     sphereTarget.addEventListener('lostpointercapture',endPointer);
 
     function zoomFromTrackpad(value) {
-      scaleTween = null;
-      zoom = clamp(value,1,tier());
+      zoom = clampZoom(value);
       requestDraw();
     }
 
@@ -934,8 +920,7 @@ const ChickWorldGlobe = (() => {
       if (pointers.size || !webKitPinchInside(event)) return;
       event.preventDefault();
       lastTap = null;
-      scaleTween = null;
-      trackpadPinch = clamp(zoom,1,tier());
+      trackpadPinch = zoom;
     }, {passive:false});
     sphereTarget.addEventListener('gesturechange', event => {
       if (trackpadPinch === null || !webKitPinchInside(event)) return;
@@ -971,7 +956,7 @@ const ChickWorldGlobe = (() => {
       destroy() {
         observer.disconnect();
         if (frame) cancelAnimationFrame(frame);
-        return {rotation,zoom,tier:maximumZoom};
+        return {rotation,zoom};
       }
     };
   }
