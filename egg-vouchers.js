@@ -85,6 +85,16 @@ const ChickEggWallet = (() => {
     if (request === version) updateBalance(next);
   }
 
+  async function kitty(buy = false){
+    const request = ++version;
+    const api = await getAccount();
+    if (!api) return {status:buy ? 'insufficient' : 'available', owned:false};
+    const next = result(await api.rpc('chick_egg_kitty',{p_buy:buy}));
+    if (buy) version++;
+    if (buy || request === version) updateBalance(next.balance);
+    return next;
+  }
+
   function show(panel){
     panel.innerHTML = `<div class="egg-wallet">
       <div class="egg-session">
@@ -155,5 +165,5 @@ const ChickEggWallet = (() => {
     if (url.hash !== '#eggs' && configuration().url) refresh().catch(() => {});
   }
 
-  return {start,show};
+  return {start,show,kitty};
 })();

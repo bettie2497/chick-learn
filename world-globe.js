@@ -137,6 +137,49 @@ const ChickWorldGlobe = (() => {
     };
   }
 
+  function kittyOutline() {
+    const toMap = ([x,y])=>[x-239,157-y];
+    // Trace the supplied head, bow and whisker tips as one filled coast.
+    const edge = [
+      [[249,24],[264,15],[282,22]],
+      [[294,25],[305,33],[312,40]],
+      [[328,34],[347,25],[361,24]],
+      [[379,21],[388,42],[390,77]],
+      [[409,86],[405,110],[393,131]],
+      [[398,143],[401,157],[402,172]],
+      [[414,171],[424,170],[431,172]],
+      [[438,173],[438,181],[431,181]],
+      [[422,181],[411,180],[403,183]],
+      [[403,191],[403,199],[401,207]],
+      [[409,207],[421,209],[424,213]],
+      [[427,218],[422,220],[417,219]],
+      [[410,217],[403,217],[399,216]],
+      [[397,226],[394,235],[390,243]],
+      [[398,247],[404,250],[409,253]],
+      [[416,257],[413,263],[406,260]],
+      [[399,257],[391,254],[385,251]],
+      [[358,287],[299,295],[235,295]],
+      [[186,294],[136,289],[108,259]],
+      [[98,265],[86,271],[81,275]],
+      [[76,279],[70,273],[75,269]],
+      [[84,262],[93,257],[101,253]],
+      [[94,245],[89,237],[85,228]],
+      [[79,230],[71,232],[66,235]],
+      [[61,237],[58,232],[63,228]],
+      [[69,225],[77,222],[82,221]],
+      [[79,213],[77,205],[76,197]],
+      [[68,196],[58,197],[49,198]],
+      [[43,200],[41,193],[47,191]],
+      [[57,187],[68,187],[76,187]],
+      [[75,163],[80,140],[94,116]],
+      [[86,101],[88,76],[95,57]],
+      [[102,38],[113,28],[130,31]],
+      [[148,34],[169,43],[182,52]],
+      [[198,48],[218,46],[235,46]]
+    ];
+    return silhouette(toMap([235,46]),edge.map(curve=>curve.map(toMap)),[]);
+  }
+
   const shapes = {
     chick:{label:'小鸡',coast:chick},
     egg:{label:'蛋',coast:eggOutline(),spots:flecks},
@@ -173,9 +216,10 @@ const ChickWorldGlobe = (() => {
       ['light',[-.44,.19],[[[-.17,.20],[.02,.11],[.18,.03]],[[.37,.00],[.60,.15],[.71,.33]]]],
       ['shade',[-.46,-.07],[[[-.28,-.27],[.05,-.40],[.27,-.30]]]],
       ['shade',[-.43,-.27],[[[-.26,-.45],[-.04,-.49],[.09,-.46]]]]
-    ])}
+    ])},
+    kitty:{label:'Kitty',...kittyOutline()}
   };
-  const presets = Object.freeze(Object.entries(shapes).map(([id, {label}]) => Object.freeze({id, label})));
+  const presets = Object.freeze(Object.entries(shapes).filter(([id])=>id!=='kitty').map(([id, {label}]) => Object.freeze({id, label})));
 
   function mapShape(world) {
     const id = world?.mapShape;
@@ -195,8 +239,15 @@ const ChickWorldGlobe = (() => {
       else pen.lineTo(px, py);
     }
     pen.closePath();
-    pen.fillStyle = mix(color(tint), [51, 77, 80], .28);
+    const shade = pen.createLinearGradient(0, 0, canvas.width, canvas.height);
+    shade.addColorStop(0, mix(color(tint), [255,253,212], .59));
+    shade.addColorStop(.58, mix(color(tint), [255,247,217], .25));
+    shade.addColorStop(1, mix(color(tint), [68,107,103], .21));
+    pen.fillStyle = shade;
     pen.fill();
+    pen.strokeStyle = '#fff6d9';
+    pen.lineWidth = Math.max(1, canvas.width * .013);
+    pen.stroke();
   }
 
 
@@ -209,6 +260,24 @@ const ChickWorldGlobe = (() => {
     const angle = Math.hypot(x, y);
     const k = angle ? Math.sin(angle) / angle : 1;
     return center.map((n, i) => n * Math.cos(angle) + k * (x*east[i] + y*north[i]));
+  }
+
+  const textureSize = 256;
+
+  function textureIndex(x,y,center,east,north,angularRadius,cosineLimit) {
+    const squared=x*x+y*y;
+    if (squared>=1) return -1;
+    const z=Math.sqrt(1-squared);
+    const alignment=center[0]*x+center[1]*y+center[2]*z;
+    if (alignment<cosineLimit) return -1;
+    const angle=Math.acos(Math.min(1,alignment));
+    const multiplier=(angle>1e-7 ? angle/Math.sin(angle) : 1)/angularRadius;
+    const u=(east[0]*x+east[1]*y+east[2]*z)*multiplier;
+    const v=(north[0]*x+north[1]*y+north[2]*z)*multiplier;
+    const tx=Math.floor((1+u)*textureSize/2);
+    const ty=Math.floor((1-v)*textureSize/2);
+    if (tx<0 || ty<0 || tx>=textureSize || ty>=textureSize) return -1;
+    return (ty*textureSize+tx)*4;
   }
 
   function makeOcean() {
@@ -340,6 +409,8 @@ const ChickWorldGlobe = (() => {
     const worldButtons = stage.querySelector('.wi-world-buttons');
     const ctx = canvas.getContext('2d');
     const hitContext = document.createElement('canvas').getContext('2d');
+    const textureBuffer = document.createElement('canvas');
+    const texturePen = textureBuffer.getContext('2d');
     const prefersReducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
     let selected = options.selected;
     let rotation = options.camera?.rotation || neutral;
@@ -392,6 +463,8 @@ const ChickWorldGlobe = (() => {
 
     function islandFor(world) {
       const [east, north] = tangentFrame(world.globePosition);
+      const texture = options.getTexture?.(world.mapShape);
+      if (texture) return {world,east,north,texture};
       const project = ([x, y]) => onSurface(world.globePosition, east, north, x * landRadius, y * landRadius);
       const shape = shapes[mapShape(world)];
       const coast = shape.coast.map(project);
@@ -436,6 +509,47 @@ const ChickWorldGlobe = (() => {
         p.closePath();
         return p;
       };
+
+      function drawTexture(island) {
+        const {world,view,texture}=island;
+        const east=rotate(island.east), north=rotate(island.north);
+        const x=px(view), y=py(view);
+        const reach=2*radius*Math.sin(landRadius/2)+1;
+        const left=Math.max(0,x-reach), top=Math.max(0,y-reach);
+        const w=Math.ceil((Math.min(width,x+reach)-left)*dpr);
+        const h=Math.ceil((Math.min(height,y+reach)-top)*dpr);
+        if (w<1 || h<1) return null;
+        if (textureBuffer.width!==w) textureBuffer.width=w;
+        if (textureBuffer.height!==h) textureBuffer.height=h;
+        const raster=texturePen.createImageData(w,h);
+        const limit=Math.cos(landRadius);
+        const sample=(screenX,screenY)=>textureIndex((screenX-cx)/radius,(cy-screenY)/radius,view,east,north,landRadius,limit);
+        const light=.86+.14*clamp(view[2]-view[0]*.15,0,1);
+        let first=h,last=-1;
+        for (let row=0;row<h;row++) {
+          const py=top+(row+.5)/dpr;
+          for (let col=0;col<w;col++) {
+            const texel=sample(left+(col+.5)/dpr,py);
+            if (texel<0 || texture[texel+3]===0) continue;
+            const i=(row*w+col)*4;
+            raster.data[i]=texture[texel]*light;
+            raster.data[i+1]=texture[texel+1]*light;
+            raster.data[i+2]=texture[texel+2]*(.23+.77*light);
+            raster.data[i+3]=texture[texel+3];
+            first=Math.min(first,row);
+            last=Math.max(last,row);
+          }
+        }
+        if (last===-1) return null;
+        texturePen.putImageData(raster,0,0);
+        ctx.drawImage(textureBuffer,left,top,w/dpr,h/dpr);
+        return {world,id:world.id,label:null,pin:null,x,y,viewDepth:view[2],span:radius*landRadius,
+          texture:true,top:top+first/dpr,bottom:top+last/dpr,
+          contains(at) {
+            const i=sample(at.x,at.y);
+            return i>=0 && texture[i+3]>16;
+          }};
+      }
 
       function strokeOnSurface(points) {
         ctx.beginPath();
@@ -499,6 +613,11 @@ const ChickWorldGlobe = (() => {
       for (const island of views) {
         const {world, view} = island;
         if (view[2] < hiddenDepth) continue;
+        if (island.texture) {
+          const mark = drawTexture(island);
+          if (mark) hits.push(mark);
+          continue;
+        }
         const vertices = clipCoast(island.coast.map(rotate));
         if (vertices.length < 3) continue;
         const path = pathFor(vertices);
@@ -546,15 +665,18 @@ const ChickWorldGlobe = (() => {
         ctx.lineWidth = selectedWorld ? 2.15 : 1.15;
         ctx.stroke(path);
         hits.push({world, id:world.id, path, label:null, pin:null, x, y, viewDepth:view[2], span,
-          bottom:Math.max(...vertices.map(py)) + relief});
+          top:Math.min(...vertices.map(py)), bottom:Math.max(...vertices.map(py)) + relief});
       }
       const labels = [];
       for (const mark of hits) {
         if (mark.viewDepth < .23) continue;
         const {world} = mark;
-        const size = clamp(mark.span*.68,13,32)*(.77 + .23*mark.viewDepth);
-        drawPin(ctx,mark.x,mark.y,size,color(world.color),world.id === selected);
-        mark.pin = [mark.x-size*.58,mark.y-size*1.51,size*1.16,size*1.6];
+        const pinAbove = mark.texture || world.mapShape === 'kitty';
+        const size = clamp(mark.span * (pinAbove ? .47 : .68), pinAbove ? 10 : 13, pinAbove ? 23 : 32)
+          * (.77 + .23 * mark.viewDepth);
+        const pinY = pinAbove ? Math.min(mark.y, mark.top + size * .23) : mark.y;
+        drawPin(ctx,mark.x,pinY,size,color(world.color),world.id === selected);
+        mark.pin = [mark.x-size*.58,pinY-size*1.51,size*1.16,size*1.6];
         if (mark.viewDepth > .55) labels.push({mark,world});
       }
       labels.sort((a,b) => Number(b.world.id === selected)-Number(a.world.id === selected) || b.mark.viewDepth-a.mark.viewDepth);
@@ -567,7 +689,7 @@ const ChickWorldGlobe = (() => {
         while (ctx.measureText(label).width > 68 && label.length > 2) label = label.slice(0,-2) + '…';
         const w = ctx.measureText(label).width+13, h = 19;
         const x = mark.x-w/2;
-        const y = mapShape(world) === 'chick' ? mark.y + mark.span * .62 : mark.bottom + 3;
+        const y = !mark.texture && mapShape(world) === 'chick' ? mark.y + mark.span * .62 : mark.bottom + 3;
         if ([x, x + w].some(left => [y, y + h].some(top => Math.hypot(left - cx, top - cy) >= radius))) continue;
         if (placed.some(box=>x < box[0]+box[2]+3 && x+w+3 > box[0] && y < box[1]+box[3]+3 && y+h+3 > box[1])) continue;
         if (hits.some(other => other !== mark && other.pin &&
@@ -591,7 +713,7 @@ const ChickWorldGlobe = (() => {
         if (!button) continue;
         const mark = hits.find(mark => mark.id === island.world.id);
         button.style.left = px(island.view) + 'px';
-        button.style.top = (py(island.view) - (mark?.pin?.[3] || 0)*.35) + 'px';
+        button.style.top = (mark?.pin ? mark.pin[1] + mark.pin[3] * .45 : py(island.view)) + 'px';
       }
     }
 
@@ -653,7 +775,7 @@ const ChickWorldGlobe = (() => {
     function hitWorld(at, isTouch) {
       const foremost = [...hits].reverse();
       for (const hit of foremost) if (includesPoint(hit.pin,at) || includesPoint(hit.label,at)) return hit.id;
-      for (const hit of foremost) if (hitContext.isPointInPath(hit.path,at.x,at.y)) return hit.id;
+      for (const hit of foremost) if (hit.contains ? hit.contains(at) : hitContext.isPointInPath(hit.path,at.x,at.y)) return hit.id;
       let nearest = undefined, distance = isTouch ? 22 : 0;
       for (const hit of foremost) {
         if (!hit.pin) continue;
@@ -854,5 +976,5 @@ const ChickWorldGlobe = (() => {
     };
   }
 
-  return {mount, ensurePositions, capacity, color, presets, mapShape, drawShapeIcon};
+  return {mount, ensurePositions, capacity, color, presets, mapShape, drawShapeIcon, textureSize};
 })();
