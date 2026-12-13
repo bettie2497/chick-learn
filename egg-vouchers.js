@@ -95,6 +95,27 @@ const ChickEggWallet = (() => {
     return next;
   }
 
+  async function worldShapeCatalog(){
+    const api = (await getAccount()) || (await connect()).visitor;
+    return result(await api.rpc('chick_shape_catalog'));
+  }
+
+  async function worldShapeArt(id){
+    const {visitor} = await connect();
+    return result(await visitor.rpc('chick_shape_art',{p_id:id}));
+  }
+
+  async function buyWorldShape(id, free){
+    const api = await getAccount(free);
+    if (!api) return {status:'insufficient',owned:false};
+    const response = result(await api.rpc('chick_shape_buy',{p_id:id}));
+    if (response.balance !== undefined) {
+      version++;
+      updateBalance(response.balance);
+    }
+    return response;
+  }
+
   function show(panel){
     panel.innerHTML = `<div class="egg-wallet">
       <div class="egg-session">
@@ -165,5 +186,5 @@ const ChickEggWallet = (() => {
     if (url.hash !== '#eggs' && configuration().url) refresh().catch(() => {});
   }
 
-  return {start,show,kitty};
+  return {start,show,kitty,worldShapeCatalog,worldShapeArt,buyWorldShape};
 })();

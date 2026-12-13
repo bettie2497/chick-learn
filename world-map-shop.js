@@ -1,11 +1,23 @@
 'use strict';
 
 const ChickWorldMapShop = (() => {
-  const settingsKey = 'chick-world-shop-v1';
+  const settingsKey = 'chick-world-shop-preview-v1';
   const defaults = ['chick', 'egg', 'drumstick'];
   const limit = 3;
-  const kittyPrice = 5;
+  const adminPreview = document.querySelector('meta[name="chick-admin-preview"]')?.content === 'true';
+  const products = new Map([['kitty',{name:'Kitty',price:'5'}]]);
+  // Use known palettes when a device renders small details or similar hues as one color.
+  const multicolorEmoji = new Set(['🍎','🍏','🥥','🍑','🥨','🧀','🍣','🧁','🍭','🍩','🍰']);
+  for (const [key,emoji,name] of [
+    ['cloud','☁️','云朵'], ['red-apple','🍎','红苹果'], ['green-apple','🍏','青苹果'], ['coconut','🥥','椰子'],
+    ['peach','🍑','桃子'], ['croissant','🥐','牛角包'], ['pretzel','🥨','蝴蝶饼'], ['bagel','🥯','贝果'],
+    ['cheese','🧀','奶酪'], ['bread','🍞','面包'], ['sushi','🍣','寿司'], ['cupcake','🧁','纸杯蛋糕'],
+    ['lollipop','🍭','棒棒糖'], ['doughnut','🍩','甜甜圈'], ['cake','🍰','蛋糕']
+  ]) products.set('shop:'+key,{name,emoji,price:'15'});
   const photos = new Map();
+  const remoteOwned = new Set();
+  const imageLoads = new Map();
+  let catalogRequest;
   let galleryPromise;
   let databasePromise;
 
@@ -80,15 +92,91 @@ const ChickWorldMapShop = (() => {
     }
   }
 
+  function emojiTexture(emoji) {
+    const size = ChickWorldGlobe.textureSize;
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = size;
+    const pen = canvas.getContext('2d');
+    pen.font = '190px "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif';
+    pen.textAlign = 'center';
+    pen.textBaseline = 'middle';
+    pen.fillText(emoji,size/2,size/2,size*.85);
+    const pixels = pen.getImageData(0,0,size,size).data;
+    let left = size, top = size, right = -1, bottom = -1;
+    for (let offset=3; offset<pixels.length; offset+=4) {
+      if (pixels[offset] <= 16) continue;
+      const index = (offset-3)/4;
+      const x = index % size, y = Math.floor(index/size);
+      left = Math.min(left,x);
+      top = Math.min(top,y);
+      right = Math.max(right,x);
+      bottom = Math.max(bottom,y);
+    }
+    const bounds = right >= 0 ? {left,top,right:right+1,bottom:bottom+1} : null;
+    const glyph = emoji.replace(/[\uFE0E\uFE0F]/gu,'');
+    return {canvas,pixels,bounds,whitePin:multicolorEmoji.has(glyph) || hasMultipleColors(pixels)};
+  }
+
+  function texture(id) {
+    if (photos.has(id)) return photos.get(id);
+    const product = products.get(id);
+    if (product?.emoji && !product.canvas) Object.assign(product,emojiTexture(product.emoji));
+    return product?.canvas ? product : undefined;
+  }
+
+  function hasMultipleColors(pixels) {
+    const hues = new Uint32Array(36);
+    let visible = 0;
+    let dark = 0;
+    let light = 0;
+    for (let i=0; i<pixels.length; i+=4) {
+      if (pixels[i+3] < 180) continue;
+      visible++;
+      const red = pixels[i], green = pixels[i+1], blue = pixels[i+2];
+      const max = Math.max(red,green,blue);
+      const chroma = max - Math.min(red,green,blue);
+      if (chroma < 22 || chroma/max < .18 || max < 38) {
+        if (max < 95) dark++;
+        else if (max > 165) light++;
+        continue;
+      }
+      const hue = max === red ? (green-blue)/chroma : max === green ? 2+(blue-red)/chroma : 4+(red-green)/chroma;
+      hues[Math.floor((hue+6)%6*6)]++;
+    }
+    const minimum = Math.max(8, Math.ceil(visible*.004));
+    const hasColor = hues.reduce((total,count)=>total+count,0) >= minimum;
+    const hasDark = dark >= minimum, hasLight = light >= minimum;
+    if (!hasColor) return hasDark && hasLight;
+    if (hasDark || hasLight) return true;
+    const dominant = hues.indexOf(Math.max(...hues));
+    let other = 0;
+    for (const [hue,count] of hues.entries()) {
+      const distance = Math.abs(hue-dominant);
+      if (Math.min(distance,36-distance) >= 2) other += count;
+    }
+    return other >= minimum;
+  }
+
   function loadGallery() {
     if (!galleryPromise) {
       galleryPromise = loadRecords().then(async records => {
         records.sort((a, b) => a.addedAt - b.addedAt);
         for (const record of records) {
-          if (photos.has(record.id)) continue;
+          if (photos.has(record.id) || products.has(record.id)) continue;
           try {
-            const image = await readImage(record.blob, true);
-            if (!photos.has(record.id)) photos.set(record.id, {...image,name:record.name});
+            if (record.kind === 'catalog') {
+              if (!adminPreview) continue;
+              const product = {name:record.name,price:record.price};
+              if (record.emoji) product.emoji = record.emoji;
+              else {
+                const image = await readImage(record.blob,true);
+                Object.assign(product,image,{whitePin:hasMultipleColors(image.pixels)});
+              }
+              products.set(record.id,product);
+            } else {
+              const image = await readImage(record.blob,true);
+              if (!photos.has(record.id)) photos.set(record.id,{...image,name:record.name,whitePin:true});
+            }
           } catch {
             // A damaged entry must not hide the rest of the warehouse.
           }
@@ -107,36 +195,66 @@ const ChickWorldMapShop = (() => {
       saved = JSON.parse(localStorage.getItem(settingsKey));
     } catch {}
     return {
+      owned: saved?.owned === true,
       kittyInWarehouse: saved?.kittyInWarehouse !== false,
+      ownedShapes: Array.isArray(saved?.ownedShapes) ? saved.ownedShapes : [],
+      hiddenShapes: Array.isArray(saved?.hiddenShapes) ? saved.hiddenShapes : [],
       quick: Array.isArray(saved?.quick) ? saved.quick : defaults.slice()
     };
   }
 
   function label(id) {
-    if (id === 'kitty') return 'Kitty';
-    return photos.get(id)?.name || ChickWorldGlobe.presets.find(shape=>shape.id === id)?.label || '小鸡';
+    return products.get(id)?.name || photos.get(id)?.name || ChickWorldGlobe.presets.find(shape=>shape.id === id)?.label || '小鸡';
   }
 
   function paint(canvas, id, color) {
-    const photo = photos.get(id);
+    const photo = texture(id);
     if (photo) {
       const pen = canvas.getContext('2d');
       pen.clearRect(0, 0, canvas.width, canvas.height);
       pen.drawImage(photo.canvas, 0, 0, canvas.width, canvas.height);
-    } else {
+    } else if (!products.has(id) || id === 'kitty') {
       ChickWorldGlobe.drawShapeIcon(canvas, id, color);
     }
+  }
+
+  function loadRemoteCatalog() {
+    if (!catalogRequest) {
+      catalogRequest = ChickEggWallet.worldShapeCatalog().then(entries=>{
+        for (const {id,name,price,emoji,owned} of entries) {
+          const product = products.get(id) || {};
+          Object.assign(product,{name,price,emoji,remote:true});
+          products.set(id,product);
+          if (owned) remoteOwned.add(id);
+        }
+      }).finally(()=>{ catalogRequest = undefined; });
+    }
+    return catalogRequest;
+  }
+
+  function loadProductImage(id) {
+    const product = products.get(id);
+    if (!product?.remote || product.emoji || product.canvas) return;
+    if (!imageLoads.has(id)) {
+      imageLoads.set(id,ChickEggWallet.worldShapeArt(id).then(async base64=>{
+        if (!base64) return;
+        const bytes = Uint8Array.from(atob(base64),character=>character.charCodeAt(0));
+        const image = await readImage(new Blob([bytes],{type:'image/png'}),true);
+        Object.assign(product,image,{whitePin:hasMultipleColors(image.pixels)});
+      }).finally(()=>imageLoads.delete(id)));
+    }
+    return imageLoads.get(id);
   }
 
   function mount(host, bar, mapPage, options) {
     const freeIds = ChickWorldGlobe.presets.map(shape=>shape.id);
     let state = settings();
-    let kittyOwned = false;
-    let kittyCheck = 0;
     let pending = null;
     let warehouseSelection = null;
     let loadingGallery = true;
     let pendingUpload = false;
+    let pendingPurchase = null;
+    let buying = false;
     let uploadWorldId;
     const find = selector => host.querySelector(selector);
     host.innerHTML = `
@@ -157,7 +275,29 @@ const ChickWorldMapShop = (() => {
           </section>
         </div>
         <p data-shop-error role="alert" hidden></p>
+        ${adminPreview ? '<footer class="wi-catalog-upload"><button type="button" class="wi-store-confirm" data-open-catalog-upload>上传</button><p data-upload-status role="status" hidden></p></footer>' : ''}
       </section>
+      ${adminPreview ? `<dialog class="wi-shop-dialog" data-catalog-upload aria-labelledby="wiCatalogUploadTitle">
+        <form class="wi-catalog-form">
+          <h2 id="wiCatalogUploadTitle">上传世界图形</h2>
+          <div class="wi-shop-dialog-actions" role="group" aria-label="上传内容类型">
+            <button type="button" data-source="emoji" aria-pressed="true">表情</button>
+            <button type="button" data-source="image" aria-pressed="false">图片</button>
+          </div>
+          <label data-emoji-field>表情<input name="emoji" autocomplete="off" required placeholder="输入或粘贴一个表情"></label>
+          <label data-image-field hidden>图片<input name="image" type="file" accept="image/png,image/jpeg,image/webp" disabled required></label>
+          <span class="wi-emoji-draft" data-emoji-draft aria-hidden="true" hidden></span>
+          <img class="wi-image-draft" data-image-draft alt="待上传的图形预览" hidden>
+          <label>图形名称<input name="name" maxlength="64" autocomplete="off" required></label>
+          <label>购买价格（🥚）<input name="price" inputmode="numeric" pattern="[0-9]+" autocomplete="off" required></label>
+          <p data-catalog-upload-error role="alert" hidden></p>
+          <a href="#eggs-admin" data-upload-signin hidden>去站主入口登录</a>
+          <div class="wi-shop-dialog-actions">
+            <button type="button" class="wi-store-cancel" data-cancel-upload>取消</button>
+            <button type="submit" class="wi-store-confirm">发布到公开商店</button>
+          </div>
+        </form>
+      </dialog>` : ''}
       <dialog class="wi-dialog wi-warehouse-delete" data-delete-dialog aria-labelledby="wiDeleteShapeTitle" closedby="none">
         <h3 id="wiDeleteShapeTitle"></h3>
         <p data-delete-error role="alert" hidden></p>
@@ -166,8 +306,8 @@ const ChickWorldMapShop = (() => {
           <button type="button" data-confirm-delete>确定</button>
         </footer>
       </dialog>
-      <dialog class="wi-shop-dialog" data-purchase aria-labelledby="wiPurchaseTitle">
-        <h2 id="wiPurchaseTitle">确认花费5鸡蛋</h2>
+      <dialog class="wi-shop-dialog" data-purchase aria-labelledby="wiPurchaseTitle" closedby="none">
+        <h2 id="wiPurchaseTitle"></h2>
         <p data-purchase-error role="alert" hidden></p>
         <div class="wi-shop-dialog-actions">
           <button type="button" class="wi-store-cancel" data-cancel-buy autofocus>取消</button>
@@ -209,8 +349,8 @@ const ChickWorldMapShop = (() => {
     const replace = find('[data-replace]');
     const purchase = find('[data-purchase]');
     const purchaseError = find('[data-purchase-error]');
-    const buyButton = find('[data-buy]');
     const cancelBuy = find('[data-cancel-buy]');
+    const confirmBuy = find('[data-buy]');
     const deleteButton = find('[data-delete-shape]');
     const deleteDialog = find('[data-delete-dialog]');
     const cancelDelete = find('[data-cancel-delete]');
@@ -252,7 +392,16 @@ const ChickWorldMapShop = (() => {
     }
 
     function allowed(id) {
-      return freeIds.includes(id) || (id === 'kitty' && kittyOwned) || photos.has(id);
+      return freeIds.includes(id) || (products.has(id) && owns(id)) || photos.has(id);
+    }
+
+    function owns(id) {
+      if (!adminPreview) return remoteOwned.has(id);
+      return id === 'kitty' ? state.owned : state.ownedShapes.includes(id);
+    }
+
+    function inWarehouse(id) {
+      return owns(id) && (id === 'kitty' ? state.kittyInWarehouse : !state.hiddenShapes.includes(id));
     }
 
     function quickIds() {
@@ -277,6 +426,7 @@ const ChickWorldMapShop = (() => {
     function card(id, action, accessibleName, activate, {purchaseStyle = false, selectable = false} = {}) {
       const item = document.createElement('article');
       item.className = 'wi-catalog-card';
+      item.dataset.shapeId = id;
       const preview = document.createElement(selectable ? 'button' : 'div');
       preview.className = 'wi-catalog-preview';
       if (selectable) {
@@ -316,18 +466,14 @@ const ChickWorldMapShop = (() => {
     }
 
     function showCatalog() {
-      const kitty = card('kitty', kittyOwned ? '使用' : kittyPrice+'🥚',
-        kittyOwned ? '使用已购买的 Kitty' : '花费'+kittyPrice+'鸡蛋购买 Kitty',
-        () => {
-          if (kittyOwned) useFromCatalog('kitty');
-          else {
-            showPurchaseError('');
-            purchase.showModal();
-          }
-        }, {purchaseStyle:true});
-      find('[data-stock]').replaceChildren(kitty);
-      const entries = [...photos.keys()];
-      if (kittyOwned && state.kittyInWarehouse) entries.unshift('kitty');
+      const stock = [...products];
+      find('[data-stock]').replaceChildren(...stock.map(([id,product])=>{
+        const owned = owns(id);
+        return card(id,owned ? '使用' : product.price+'🥚',
+          owned ? '使用 '+product.name : '花费'+product.price+'鸡蛋购买 '+product.name,
+          () => owned ? useFromCatalog(id) : offerPurchase(id,product),{purchaseStyle:true});
+      }));
+      const entries = [...products.keys()].filter(inWarehouse).concat([...photos.keys()]);
       find('[data-warehouse]').replaceChildren(...entries.map(id=>
         card(id,'使用','使用'+label(id),()=>useFromCatalog(id),{selectable:true})));
       selectWarehouse(entries.includes(warehouseSelection) ? warehouseSelection : null);
@@ -342,7 +488,7 @@ const ChickWorldMapShop = (() => {
       if (open) {
         state = settings();
         showCatalog();
-        refreshKitty();
+        refreshCatalogue();
         find('[data-back]').focus();
       } else {
         warehouseSelection = null;
@@ -350,50 +496,33 @@ const ChickWorldMapShop = (() => {
       }
     }
 
-    function refreshKitty() {
-      const request = ++kittyCheck;
-      ChickEggWallet.kitty().then(({owned}) => {
-        if (request !== kittyCheck || !host.isConnected || kittyOwned === owned) return;
-        kittyOwned = owned;
-        renderBar();
-        if (!catalog.hidden) showCatalog();
-      }).catch(()=>{});
-    }
-
-    function showPurchaseError(text) {
-      purchaseError.textContent = text;
-      purchaseError.hidden = !text;
-    }
-
-    async function buyKitty() {
-      if (!purchase.open || buyButton.disabled) return;
-      kittyCheck++;
-      cancelBuy.disabled = buyButton.disabled = true;
-      showPurchaseError('');
-      try {
-        const response = await ChickEggWallet.kitty(true);
-        if (!host.isConnected) return;
-        if (!response.owned) {
-          showPurchaseError('鸡蛋不足，需要 '+kittyPrice+' 颗鸡蛋。');
-          return;
-        }
-        kittyOwned = true;
-        purchase.close();
-        renderBar();
-        showCatalog();
-        find('[data-stock] button').focus();
-      } catch {
-        showPurchaseError('暂时无法购买，请稍后再试。');
-      } finally {
-        cancelBuy.disabled = buyButton.disabled = false;
-        if (purchase.open) buyButton.focus();
-      }
-    }
-
     function useFromCatalog(id) {
       const world = options.getSelected();
       toggleCatalog(false);
       if (world) pick(id,world.id);
+    }
+
+    function offerPurchase(id, product) {
+      pendingPurchase = id;
+      purchase.querySelector('h2').textContent = `确认花费 ${product.price} 颗鸡蛋购买 ${product.name}？`;
+      purchaseError.hidden = true;
+      purchase.showModal();
+    }
+
+    async function refreshCatalogue() {
+      const requests = [loadRemoteCatalog()];
+      if (!adminPreview) requests.push(ChickEggWallet.kitty().then(({owned})=>{
+        if (owned) remoteOwned.add('kitty');
+      }));
+      await Promise.allSettled(requests);
+      if (!host.isConnected) return;
+      const active = options.getWorldShapeIds();
+      const ids = catalog.hidden ? active : [...products.keys()];
+      await Promise.allSettled(ids.map(loadProductImage));
+      if (!host.isConnected) return;
+      options.refreshTextures();
+      renderBar();
+      if (!catalog.hidden) showCatalog();
     }
 
     function showDeleteError(text) {
@@ -409,6 +538,8 @@ const ChickWorldMapShop = (() => {
       try {
         if (id === 'kitty') {
           if (!saveSettings({kittyInWarehouse:false}, showDeleteError)) return;
+        } else if (products.has(id)) {
+          if (!saveSettings({hiddenShapes:[...new Set([...settings().hiddenShapes,id])]}, showDeleteError)) return;
         } else {
           await writeGallery(store=>store.delete(id));
           photos.delete(id);
@@ -469,18 +600,22 @@ const ChickWorldMapShop = (() => {
       if (saveSettings({quick})) renderAfterApply(request.worldId,request.id);
     }
 
+    function pngBlob(canvas) {
+      return new Promise((resolve,reject)=>
+        canvas.toBlob(result=>result ? resolve(result) : reject(new Error('无法创建图片')),'image/png'));
+    }
+
     async function addPhoto(file, worldId) {
       if (!file || worldId === undefined || pendingUpload) return;
       pendingUpload = true;
       message('');
       try {
         const image = await readImage(file);
-        const blob = await new Promise((resolve,reject)=>
-          image.canvas.toBlob(result=>result ? resolve(result) : reject(new Error('无法创建图片')), 'image/png'));
+        const blob = await pngBlob(image.canvas);
         const id = 'photo:'+crypto.randomUUID();
         const name = file.name.replace(/\.[^.]+$/,'').trim().slice(0,64) || '上传图片';
         await writeGallery(store=>store.add({id,name,blob,addedAt:Date.now()}));
-        photos.set(id,{...image,name});
+        photos.set(id,{...image,name,whitePin:true});
         if (!host.isConnected) return;
         if (catalog.hidden) pick(id,worldId);
         else showCatalog();
@@ -489,6 +624,116 @@ const ChickWorldMapShop = (() => {
       } finally {
         pendingUpload = false;
       }
+    }
+
+    function bindCatalogUpload() {
+      const dialog = find('[data-catalog-upload]');
+      const form = dialog.querySelector('form');
+      const emojiField = form.elements.emoji;
+      const imageField = form.elements.image;
+      const submit = form.querySelector('[type="submit"]');
+      const cancel = find('[data-cancel-upload]');
+      const error = find('[data-catalog-upload-error]');
+      const signIn = find('[data-upload-signin]');
+      const emojiDraft = find('[data-emoji-draft]');
+      const imageDraft = find('[data-image-draft]');
+      const sourceButtons = [...form.querySelectorAll('[data-source]')];
+      let source = 'emoji';
+      let draftUrl;
+      let pendingPublish;
+
+      function clearImageDraft() {
+        if (draftUrl) URL.revokeObjectURL(draftUrl);
+        draftUrl = undefined;
+        imageDraft.removeAttribute('src');
+        imageDraft.hidden = true;
+      }
+
+      function selectSource(value) {
+        source = value;
+        const isEmoji = source === 'emoji';
+        find('[data-emoji-field]').hidden = emojiField.disabled = !isEmoji;
+        find('[data-image-field]').hidden = imageField.disabled = isEmoji;
+        emojiDraft.hidden = !isEmoji || !emojiDraft.textContent;
+        imageDraft.hidden = isEmoji || !draftUrl;
+        for (const button of sourceButtons) button.setAttribute('aria-pressed',String(button.dataset.source === source));
+        error.hidden = true;
+      }
+
+      for (const button of sourceButtons) button.onclick = () => selectSource(button.dataset.source);
+      emojiField.oninput = () => {
+        emojiDraft.textContent = emojiField.value.trim();
+        emojiDraft.hidden = !emojiDraft.textContent;
+      };
+      imageField.onchange = () => {
+        clearImageDraft();
+        const file = imageField.files[0];
+        if (!/^image\/(png|jpeg|webp)$/.test(file?.type || '')) return;
+        draftUrl = URL.createObjectURL(file);
+        imageDraft.src = draftUrl;
+        imageDraft.hidden = false;
+      };
+      find('[data-open-catalog-upload]').onclick = () => {
+        form.reset();
+        emojiDraft.textContent = '';
+        signIn.hidden = true;
+        selectSource('emoji');
+        dialog.showModal();
+      };
+      cancel.onclick = () => dialog.close();
+      signIn.onclick = () => dialog.close();
+      dialog.addEventListener('close',clearImageDraft);
+      dialog.addEventListener('cancel',event=>{
+        if (submit.disabled) event.preventDefault();
+      });
+      form.onsubmit = async event => {
+        event.preventDefault();
+        if (submit.disabled) return;
+        const name = form.elements.name.value.trim();
+        const price = form.elements.price.value.trim();
+        const emoji = source === 'emoji' ? emojiField.value.trim() : '';
+        const file = source === 'image' ? imageField.files[0] : null;
+        const validArt = source === 'emoji'
+          ? [...new Intl.Segmenter().segment(emoji)].length === 1 && /\p{Extended_Pictographic}|\p{Regional_Indicator}|\u20e3/u.test(emoji)
+          : /^image\/(png|jpeg|webp)$/.test(file?.type || '');
+        if (!name || !/^[0-9]+$/.test(price) || !validArt) {
+          error.textContent = '请选择一个表情或图片，填写名称和整数价格。';
+          error.hidden = false;
+          return;
+        }
+        error.hidden = true;
+        signIn.hidden = true;
+        cancel.disabled = submit.disabled = true;
+        try {
+          const product = {name,price:price.replace(/^0+(?=\d)/,''),emoji:emoji || null,remote:true};
+          const image = file ? await readImage(file) : null;
+          const png = image?.canvas.toDataURL('image/png').split(',')[1] || null;
+          const details = JSON.stringify([name,product.price,product.emoji,png]);
+          if (pendingPublish?.details !== details) pendingPublish = {id:'shop:'+crypto.randomUUID(),details};
+          const id = pendingPublish.id;
+          const status = await ChickEggWallet.publishWorldShape({id,...product,png});
+          if (status === 'login') {
+            error.textContent = '请用站主账号登录后发布。';
+            error.hidden = signIn.hidden = false;
+            return;
+          }
+          if (status !== 'ok') throw new Error('The shape was not published');
+          if (image) Object.assign(product,image,{whitePin:hasMultipleColors(image.pixels)});
+          products.set(id,product);
+          pendingPublish = undefined;
+          if (!host.isConnected) return;
+          dialog.close();
+          showCatalog();
+          const notice = find('[data-upload-status]');
+          notice.textContent = '已发布到公开商店：'+name;
+          notice.hidden = false;
+        } catch {
+          error.textContent = '暂时无法发布图形，请用相同的图形和价格重试。';
+          error.hidden = false;
+        } finally {
+          cancel.disabled = submit.disabled = false;
+        }
+      };
     }
 
     house.onclick = () => toggleCatalog(true);
@@ -502,9 +747,42 @@ const ChickWorldMapShop = (() => {
     deleteDialog.addEventListener('cancel',event=>event.preventDefault());
     cancelDelete.onclick = () => deleteDialog.close();
     confirmDelete.onclick = deleteWarehouseShape;
-    cancelBuy.onclick = () => purchase.close();
+    cancelBuy.onclick = () => { pendingPurchase = null; purchase.close(); };
     purchase.addEventListener('cancel',event=>event.preventDefault());
-    buyButton.onclick = buyKitty;
+    confirmBuy.onclick = async () => {
+      const id = pendingPurchase;
+      if (!purchase.open || !id || buying) return;
+      buying = cancelBuy.disabled = confirmBuy.disabled = true;
+      purchaseError.hidden = true;
+      try {
+        if (adminPreview) {
+          const changes = id === 'kitty' ? {owned:true} : {ownedShapes:[...new Set([...settings().ownedShapes,id])]};
+          if (!saveSettings(changes,text=>{
+            purchaseError.textContent = text;
+            purchaseError.hidden = false;
+          })) return;
+        } else {
+          const result = id === 'kitty' ? await ChickEggWallet.kitty(true)
+            : await ChickEggWallet.buyWorldShape(id,products.get(id).price === '0');
+          if (!result.owned) {
+            purchaseError.textContent = result.status === 'insufficient' ? '鸡蛋不足。' : '暂时无法购买此图形。';
+            purchaseError.hidden = false;
+            return;
+          }
+          remoteOwned.add(id);
+        }
+        pendingPurchase = null;
+        purchase.close();
+        if (!host.isConnected) return;
+        showCatalog();
+        [...find('[data-stock]').children].find(card=>card.dataset.shapeId === id)?.querySelector('button').focus();
+      } catch {
+        purchaseError.textContent = '暂时无法完成购买，请重试。';
+        purchaseError.hidden = false;
+      } finally {
+        buying = cancelBuy.disabled = confirmBuy.disabled = false;
+      }
+    };
     bar.querySelector('[data-free-button]').onclick = () => {
       const world = options.getSelected();
       if (!world) return;
@@ -543,8 +821,10 @@ const ChickWorldMapShop = (() => {
       addPhoto(file,options.getSelected()?.id);
     });
 
+    if (adminPreview) bindCatalogUpload();
+
     renderBar();
-    refreshKitty();
+    refreshCatalogue();
     loadGallery().catch(()=>{}).finally(()=>{
       loadingGallery = false;
       if (!host.isConnected) return;
@@ -554,5 +834,10 @@ const ChickWorldMapShop = (() => {
     });
     return {renderBar};
   }
-  return {mount, getTexture:id=>photos.get(id)?.pixels};
+  return {
+    mount,
+    getTexture:id=>texture(id)?.pixels,
+    getEmojiArtwork:id=>products.get(id)?.emoji ? texture(id) : undefined,
+    whitePin:id=>texture(id)?.whitePin === true
+  };
 })();

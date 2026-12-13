@@ -28,7 +28,7 @@
 .wi-catalog-card {min-width:0;border:1px solid #e5decc;border-radius:14px;background:#fffef9;padding:clamp(3px,1vw,8px);text-align:center}
 .wi-catalog-card canvas {display:block;width:88%;height:auto;margin:0 auto}
 .wi-catalog-card p {margin:3px 0 6px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px}
-.wi-catalog-card button {width:100%;min-height:44px;padding:4px 2px;border:0;border-radius:9px;background:#eaf3ef;color:#234e42;font-size:13px;white-space:nowrap}
+.wi-catalog-card button {width:100%;min-height:44px;padding:4px 2px;border:0;border-radius:9px;background:#eaf3ef;color:#234e42;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .wi-catalog-card:has([data-warehouse-select][aria-pressed="true"]) {border-color:#468092;box-shadow:inset 0 0 0 1px #468092}
 .wi-catalog-card button.wi-catalog-preview {background:transparent;color:inherit;padding:0;text-align:center}
 .wi-catalog-preview span {display:block;margin:3px 0 6px;overflow:hidden;text-overflow:ellipsis;font-size:14px}
@@ -40,7 +40,7 @@
 .wi-empty-warehouse {margin:8px 0;color:#726854;font-size:14px}
 .wi-shop-dialog {width:min(380px,calc(100% - 28px));margin:auto;padding:16px;border:1px solid #decfac;border-radius:16px;background:#fffaf0;color:#594d3c}
 .wi-shop-dialog::backdrop {background:#302c2066}
-.wi-shop-dialog h2 {margin:0 0 10px;text-align:center;font-size:19px}
+.wi-shop-dialog h2 {margin:0 0 10px;text-align:center;font-size:19px;overflow-wrap:anywhere}
 .wi-shop-dialog p {margin:0 0 10px;font-size:14px}
 .wi-shop-dialog button {min-height:44px;border-width:1px;padding:6px 7px}
 .wi-dialog-choices {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;margin-bottom:10px}
@@ -49,6 +49,16 @@
 .wi-shop-dialog .wi-store-cancel {color:#4d5753;background:#e8ebe7;border:none}
 .wi-shop-dialog > .wi-store-cancel {width:100%}
 .wi-shop-dialog-actions {display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.wi-catalog-upload {display:grid;grid-template-columns:minmax(0,1fr);gap:8px;border-top:1px solid #e5decc;padding-top:12px;margin-top:16px;overflow-wrap:anywhere}
+.wi-catalog-upload button {width:100%;min-height:44px}
+.wi-catalog-upload p {margin:0}
+.wi-catalog-form {display:grid;gap:9px}
+.wi-catalog-form label {display:grid;gap:3px;min-width:0}
+[data-wi-store] .wi-catalog-form label[hidden] {display:none}
+.wi-catalog-form input {min-width:0;padding:8px}
+.wi-emoji-draft {font-size:28px}
+.wi-image-draft {width:64px;height:56px;object-fit:contain}
+.wi-catalog-form button[data-source][aria-pressed="true"] {background:#e4f2ed;border-color:#76ada2}
 @media(max-width:440px) {
   .wi-quick-grid button[data-choice] {flex-direction:column;gap:1px;min-height:48px}
   .wi-catalog-card p,.wi-catalog-preview span {font-size:11px}
