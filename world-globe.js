@@ -264,6 +264,20 @@ const ChickWorldGlobe = (() => {
 
   const textureSize = 256;
 
+  function artworkBounds(pixels, size = textureSize) {
+    let left = size, top = size, right = -1, bottom = -1;
+    for (let offset=3; offset<pixels.length; offset+=4) {
+      if (pixels[offset] <= 16) continue;
+      const index = (offset-3)/4;
+      const x = index % size, y = Math.floor(index/size);
+      left = Math.min(left,x);
+      top = Math.min(top,y);
+      right = Math.max(right,x);
+      bottom = Math.max(bottom,y);
+    }
+    return right >= 0 ? {left,top,right:right+1,bottom:bottom+1} : null;
+  }
+
   function textureIndex(x,y,center,east,north,angularRadius,cosineLimit) {
     const squared=x*x+y*y;
     if (squared>=1) return -1;
@@ -436,6 +450,7 @@ const ChickWorldGlobe = (() => {
     let lastTap = null, gesture = null;
     const pointers = new Map();
     const targets = new Map();
+    const presetArtwork = new Map();
     const globeDiameter = () => Math.max(0, Math.min(width-20,height-28,height*.95))*zoom;
     const globeCenterY = () => height*.475;
 
@@ -464,12 +479,31 @@ const ChickWorldGlobe = (() => {
       islands = worlds.map(islandFor);
     }
 
+    function stablePreset(world) {
+      const shape = mapShape(world);
+      const tint = color(world.color);
+      const key = shape+':'+tint;
+      if (!presetArtwork.has(key)) {
+        const size = 128;
+        const canvas = document.createElement('canvas');
+        canvas.width = canvas.height = size;
+        drawShapeIcon(canvas,shape,tint);
+        const pixels = canvas.getContext('2d').getImageData(0,0,size,size).data;
+        presetArtwork.set(key,{canvas,pixels,bounds:artworkBounds(pixels,size)});
+      }
+      return presetArtwork.get(key);
+    }
+
     function islandFor(world) {
-      const emoji = options.getEmojiArtwork?.(world.mapShape);
-      if (emoji?.bounds) return {world,emoji};
+      const artwork = options.getStableArtwork?.(world.mapShape) || options.getEmojiArtwork?.(world.mapShape);
+      if (artwork?.bounds) return {world,artwork};
       const [east, north] = tangentFrame(world.globePosition);
       const texture = options.getTexture?.(world.mapShape);
       if (texture) return {world,east,north,texture};
+      if (options.stablePresets) {
+        const preset = stablePreset(world);
+        if (preset.bounds) return {world,artwork:preset};
+      }
       const project = ([x, y]) => onSurface(world.globePosition, east, north, x * landRadius, y * landRadius);
       const shape = shapes[mapShape(world)];
       const coast = shape.coast.map(project);
@@ -509,25 +543,26 @@ const ChickWorldGlobe = (() => {
         return p;
       };
 
-      function drawEmoji(island) {
-        const {world,view,emoji} = island;
+      function drawStableArtwork(island) {
+        const {world,view,artwork} = island;
         // Keep the artwork upright and reduce both axes together as the world turns away.
         const span = radius*landRadius*view[2];
         if (span < 1) return null;
         const x = px(view), y = py(view);
         const left = x-span, top = y-span;
-        const side = span*2, pixelScale = side/textureSize;
-        const bounds = emoji.bounds;
-        ctx.drawImage(emoji.canvas,left,top,side,side);
+        const side = span*2, pixelsPerSide = artwork.canvas.width;
+        const pixelScale = side/pixelsPerSide;
+        const bounds = artwork.bounds;
+        ctx.drawImage(artwork.canvas,left,top,side,side);
         return {
-          world,id:world.id,label:null,pin:null,x,y,viewDepth:view[2],span,texture:true,emoji:true,
+          world,id:world.id,label:null,pin:null,x,y,viewDepth:view[2],span,texture:true,stableArtwork:true,
           bottom:top+bounds.bottom*pixelScale,
           centerX:left+(bounds.left+bounds.right)*pixelScale/2,
           centerY:top+(bounds.top+bounds.bottom)*pixelScale/2,
           contains(at) {
             const u = Math.floor((at.x-left)/pixelScale), v = Math.floor((at.y-top)/pixelScale);
             return u >= bounds.left && u < bounds.right && v >= bounds.top && v < bounds.bottom
-              && emoji.pixels[(v*textureSize+u)*4+3] > 16;
+              && artwork.pixels[(v*pixelsPerSide+u)*4+3] > 16;
           }
         };
       }
@@ -639,8 +674,8 @@ const ChickWorldGlobe = (() => {
       for (const island of views) {
         const {world, view} = island;
         if (view[2] < hiddenDepth) continue;
-        if (island.emoji || island.texture) {
-          const mark = island.emoji ? drawEmoji(island) : drawTexture(island);
+        if (island.artwork || island.texture) {
+          const mark = island.artwork ? drawStableArtwork(island) : drawTexture(island);
           if (mark) hits.push(mark);
           continue;
         }
@@ -701,7 +736,7 @@ const ChickWorldGlobe = (() => {
         const {world} = mark;
         const compactPin = mark.texture || world.mapShape === 'kitty';
         const minimumPin = compactPin ? 10 : 13;
-        const size = clamp(mark.span * (compactPin ? .47 : .68), mark.emoji ? 0 : minimumPin, compactPin ? 23 : 32)
+        const size = clamp(mark.span * (compactPin ? .47 : .68), mark.stableArtwork ? 0 : minimumPin, compactPin ? 23 : 32)
           * (.77 + .23 * mark.viewDepth);
         const scale = size/26;
         const tipY = mark.centerY+19*scale;
@@ -1002,5 +1037,5 @@ const ChickWorldGlobe = (() => {
     };
   }
 
-  return {mount, ensurePositions, capacity, color, presets, mapShape, drawShapeIcon, textureSize};
+  return {mount, ensurePositions, capacity, color, presets, mapShape, drawShapeIcon, textureSize, artworkBounds};
 })();

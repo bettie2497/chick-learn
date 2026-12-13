@@ -102,17 +102,7 @@ const ChickWorldMapShop = (() => {
     pen.textBaseline = 'middle';
     pen.fillText(emoji,size/2,size/2,size*.85);
     const pixels = pen.getImageData(0,0,size,size).data;
-    let left = size, top = size, right = -1, bottom = -1;
-    for (let offset=3; offset<pixels.length; offset+=4) {
-      if (pixels[offset] <= 16) continue;
-      const index = (offset-3)/4;
-      const x = index % size, y = Math.floor(index/size);
-      left = Math.min(left,x);
-      top = Math.min(top,y);
-      right = Math.max(right,x);
-      bottom = Math.max(bottom,y);
-    }
-    const bounds = right >= 0 ? {left,top,right:right+1,bottom:bottom+1} : null;
+    const bounds = ChickWorldGlobe.artworkBounds(pixels);
     const glyph = emoji.replace(/[\uFE0E\uFE0F]/gu,'');
     return {canvas,pixels,bounds,whitePin:multicolorEmoji.has(glyph) || hasMultipleColors(pixels)};
   }
@@ -837,7 +827,11 @@ const ChickWorldMapShop = (() => {
   return {
     mount,
     getTexture:id=>texture(id)?.pixels,
-    getEmojiArtwork:id=>products.get(id)?.emoji ? texture(id) : undefined,
+    getStableArtwork(id) {
+      const art = texture(id);
+      if (art && !Object.hasOwn(art,'bounds')) art.bounds = ChickWorldGlobe.artworkBounds(art.pixels);
+      return art;
+    },
     whitePin:id=>texture(id)?.whitePin === true
   };
 })();
