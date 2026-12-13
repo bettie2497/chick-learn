@@ -738,10 +738,10 @@ const ChickWorldGlobe = (() => {
         const minimumPin = compactPin ? 10 : 13;
         const size = clamp(mark.span * (compactPin ? .47 : .68), mark.stableArtwork ? 0 : minimumPin, compactPin ? 23 : 32)
           * (.77 + .23 * mark.viewDepth);
-        const scale = size/26;
-        const tipY = mark.centerY+19*scale;
+        const tipY = mark.centerY;
         drawPin(ctx,mark.centerX,tipY,size,color(world.color),world.id === selected,options.whitePin?.(world.mapShape));
         mark.pin = [mark.centerX-size*.58,tipY-size*1.51,size*1.16,size*1.6];
+        mark.pinCenterY = tipY-size*25/26;
         if (mark.viewDepth > .55) labels.push({mark,world});
       }
       labels.sort((a,b) => Number(b.world.id === selected)-Number(a.world.id === selected) || b.mark.viewDepth-a.mark.viewDepth);
@@ -844,7 +844,7 @@ const ChickWorldGlobe = (() => {
       let nearest = undefined, distance = isTouch ? 22 : 0;
       for (const hit of foremost) {
         if (!hit.pin) continue;
-        const d = Math.hypot(hit.x-at.x,hit.y-hit.pin[3]*.37-at.y);
+        const d = Math.hypot(hit.centerX-at.x,hit.pinCenterY-at.y);
         if (d < distance) {
           distance = d;
           nearest = hit.id;
