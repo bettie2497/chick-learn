@@ -422,7 +422,7 @@ const ChickWorldGlobe = (() => {
   }
 
   function capacity(worlds) {
-    return Math.max(1,Math.ceil(worlds.length/5));
+    return Math.max(1,Math.ceil(worlds.length/20));
   }
 
   function mount(stage, worlds, options) {
