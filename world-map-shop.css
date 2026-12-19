@@ -1,8 +1,6 @@
 [data-wi-store] [hidden], #wiShapeBar [hidden] {display:none}
 #wiShapeBar {max-width:415px;margin:12px auto 0}
-.wi-shape-heading {display:flex;justify-content:space-between;align-items:center;gap:8px;padding:0 4px 5px}
-.wi-shape-heading button {padding:4px 9px;border:0;background:transparent;color:#24596d;min-height:34px}
-.wi-shape-heading button:hover {background:#edf7f4}
+.wi-shape-heading {padding:0 4px 5px}
 .wi-shape-current {margin:0;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#365a64;font-size:14px}
 .wi-quick-grid {
   display:grid;grid-template-columns:repeat(3,minmax(0,1fr)) 46px 46px;gap:3px;padding:4px;
@@ -25,6 +23,9 @@
 .wi-catalog-columns {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:clamp(7px,2vw,18px);margin-top:12px;align-items:start}
 .wi-catalog-columns h2 {margin:0 0 8px;font-size:20px}
 .wi-catalog-grid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:clamp(4px,1.15vw,9px);align-items:start}
+.wi-catalog [data-free-button] {padding:6px 9px;min-height:44px;margin-bottom:8px;font-size:14px}
+.wi-catalog [data-free-choices] {margin-bottom:8px}
+.wi-catalog [data-free-choices] button {padding:5px;min-height:44px;font-size:13px}
 .wi-catalog-card {min-width:0;border:1px solid #e5decc;border-radius:14px;background:#fffef9;padding:clamp(3px,1vw,8px);text-align:center}
 .wi-catalog-card canvas {display:block;width:88%;height:auto;margin:0 auto}
 .wi-catalog-card p {margin:3px 0 6px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px}
@@ -59,6 +60,30 @@
 .wi-emoji-draft {font-size:28px}
 .wi-image-draft {width:64px;height:56px;object-fit:contain}
 .wi-catalog-form button[data-source][aria-pressed="true"] {background:#e4f2ed;border-color:#76ada2}
+.wi-dialog.wi-create-dialog {width:min(530px,100%);max-height:calc(100dvh - 32px);border-radius:18px;background:#fffefa;color:#354532}
+.wi-create-dialog .wi-fields {display:grid;gap:12px;padding:clamp(12px,3.5vw,19px);font-size:15px}
+.wi-dialog.wi-create-dialog h3 {padding:0;text-align:left;font-size:21px}
+.wi-create-name {display:grid;gap:4px}
+.wi-create-dialog #wiName {width:100%;min-width:0;margin:0;padding:8px 10px;font-size:16px}
+.wi-create-appearance {display:grid;grid-template-columns:1fr minmax(84px,.8fr);gap:8px}
+.wi-create-color {display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin-top:4px}
+.wi-create-dialog .wi-wheel {width:clamp(66px,22vw,102px);height:auto;margin:0}
+.wi-create-color > div {display:grid;justify-items:center;gap:2px}
+.wi-create-dialog #wiColor {width:44px;height:44px;margin:0;padding:3px}
+.wi-create-color output {font:11px ui-monospace,monospace;color:#536650}
+.wi-create-art {display:grid;justify-items:center;align-content:center;min-width:0;gap:3px;padding:5px 6px;border-radius:11px;background:#e2f1f5;text-align:center;overflow-wrap:anywhere}
+.wi-create-art canvas {width:clamp(58px,17vw,92px);height:auto;max-width:100%}
+.wi-create-dialog fieldset {min-width:0;margin:0;padding:0;border:0}
+.wi-create-dialog legend {margin-bottom:5px;padding:0}
+.wi-create-shapes {display:grid;grid-template-columns:repeat(auto-fill,minmax(64px,1fr));gap:5px}
+.wi-create-shapes button {display:grid;justify-items:center;align-content:center;gap:2px;min-height:63px;padding:4px;border-width:1px;background:#f1f7ee;font-size:13px}
+.wi-create-shapes canvas {width:34px;height:34px}
+.wi-create-shapes button[aria-pressed="true"] {background:#e0f0e8;border-color:#468092}
+.wi-create-owned p {margin:8px 0 4px;color:#657663;font-size:13px}
+.wi-create-dialog .wi-error:empty {display:none}
+.wi-dialog.wi-create-dialog footer {justify-content:flex-end;gap:8px;border:0}
+.wi-dialog.wi-create-dialog footer button {flex:0 0 auto;min-width:68px;min-height:44px;padding:7px 12px;border:1px solid #dce5d5;border-radius:10px;background:#f3f5ef;color:#465448}
+.wi-dialog.wi-create-dialog footer button[type="submit"] {background:#2c784c;border-color:#2c784c;color:#fff}
 @media(max-width:440px) {
   .wi-quick-grid button[data-choice] {flex-direction:column;gap:1px;min-height:48px}
   .wi-catalog-card p,.wi-catalog-preview span {font-size:11px}

@@ -260,6 +260,8 @@ const ChickWorldMapShop = (() => {
           </section>
           <section aria-labelledby="wiWarehouseTitle">
             <h2 id="wiWarehouseTitle">仓库</h2>
+            <button type="button" data-free-button aria-expanded="false" aria-controls="wiWarehouseFree">免费外形 ▾</button>
+            <div class="wi-catalog-grid" id="wiWarehouseFree" data-free-choices hidden></div>
             <div class="wi-catalog-grid" data-warehouse></div>
             <p class="wi-empty-warehouse" data-empty></p>
           </section>
@@ -304,11 +306,6 @@ const ChickWorldMapShop = (() => {
           <button type="button" class="wi-store-confirm" data-buy>确认</button>
         </div>
       </dialog>
-      <dialog class="wi-shop-dialog" data-free aria-labelledby="wiFreeTitle">
-        <h2 id="wiFreeTitle">免费外形</h2>
-        <div class="wi-dialog-choices" data-free-choices></div>
-        <button type="button" class="wi-store-cancel" data-close-free>关闭</button>
-      </dialog>
       <dialog class="wi-shop-dialog" data-replace aria-labelledby="wiReplaceTitle">
         <h2 id="wiReplaceTitle">移出一个常用外形</h2>
         <p>常用栏可以放三个。移出的图片和已购图案可以从仓库找回。</p>
@@ -318,7 +315,6 @@ const ChickWorldMapShop = (() => {
     bar.innerHTML = `
       <div class="wi-shape-heading">
         <p class="wi-shape-current" aria-live="polite"></p>
-        <button type="button" data-free-button aria-haspopup="dialog">免费外形 ▾</button>
       </div>
       <div class="wi-quick-grid" role="group" aria-label="常用外形">
         <button class="wi-upload" type="button" data-upload aria-label="上传图片" title="上传图片"><span aria-hidden="true">＋</span></button>
@@ -335,7 +331,8 @@ const ChickWorldMapShop = (() => {
     const upload = bar.querySelector('input');
     const uploadButton = bar.querySelector('[data-upload]');
     const house = bar.querySelector('[data-house]');
-    const free = find('[data-free]');
+    const freeButton = find('[data-free-button]');
+    const freeChoices = find('[data-free-choices]');
     const replace = find('[data-replace]');
     const purchase = find('[data-purchase]');
     const purchaseError = find('[data-purchase-error]');
@@ -392,6 +389,10 @@ const ChickWorldMapShop = (() => {
 
     function inWarehouse(id) {
       return owns(id) && (id === 'kitty' ? state.kittyInWarehouse : !state.hiddenShapes.includes(id));
+    }
+
+    function warehouseIds() {
+      return [...products.keys()].filter(inWarehouse).concat([...photos.keys()]);
     }
 
     function quickIds() {
@@ -463,7 +464,7 @@ const ChickWorldMapShop = (() => {
           owned ? '使用 '+product.name : '花费'+product.price+'鸡蛋购买 '+product.name,
           () => owned ? useFromCatalog(id) : offerPurchase(id,product),{purchaseStyle:true});
       }));
-      const entries = [...products.keys()].filter(inWarehouse).concat([...photos.keys()]);
+      const entries = warehouseIds();
       find('[data-warehouse]').replaceChildren(...entries.map(id=>
         card(id,'使用','使用'+label(id),()=>useFromCatalog(id),{selectable:true})));
       selectWarehouse(entries.includes(warehouseSelection) ? warehouseSelection : null);
@@ -476,6 +477,8 @@ const ChickWorldMapShop = (() => {
       mapPage.hidden = open;
       catalog.hidden = !open;
       if (open) {
+        freeChoices.hidden = true;
+        freeButton.setAttribute('aria-expanded','false');
         state = settings();
         showCatalog();
         refreshCatalogue();
@@ -557,6 +560,67 @@ const ChickWorldMapShop = (() => {
       paint(button.querySelector('canvas'),id,color);
       button.onclick = action;
       return button;
+    }
+
+    function mountCreateShapes(form, nameField, colorField) {
+      const presets = form.querySelector('[data-create-presets]');
+      const owned = form.querySelector('[data-create-owned]');
+      const gallery = form.querySelector('[data-create-gallery]');
+      const preview = form.querySelector('[data-create-preview]');
+      const previewName = form.querySelector('[data-create-name]');
+      const previewColor = form.querySelector('[data-create-color]');
+      let selected = 'chick';
+
+      function redrawPreview() {
+        paint(preview,selected,colorField.value);
+        previewName.textContent = nameField.value.trim() || '外形预览';
+      }
+
+      function refreshSelection() {
+        for (const button of form.querySelectorAll('[data-create-shape]')) {
+          button.setAttribute('aria-pressed',String(button.dataset.createShape === selected));
+        }
+        redrawPreview();
+      }
+
+      function choice(id) {
+        const button = dialogChoice(id,colorField.value,label(id),()=>{
+          selected = id;
+          refreshSelection();
+        });
+        button.dataset.createShape = id;
+        button.setAttribute('aria-pressed',String(id === selected));
+        return button;
+      }
+
+      function updateColor() {
+        previewColor.value = colorField.value.toUpperCase();
+        for (const button of form.querySelectorAll('[data-create-shape]')) {
+          const id = button.dataset.createShape;
+          if (freeIds.includes(id) || id === 'kitty') paint(button.querySelector('canvas'),id,colorField.value);
+        }
+        redrawPreview();
+      }
+
+      presets.replaceChildren(...freeIds.map(choice));
+      nameField.addEventListener('input',()=>{
+        previewName.textContent = nameField.value.trim() || '外形预览';
+      });
+      colorField.addEventListener('input',updateColor);
+      colorField.addEventListener('change',updateColor);
+      updateColor();
+
+      Promise.all([catalogueReady,galleryReady]).then(async()=>{
+        if (!form.isConnected) return;
+        state = settings();
+        const ids = warehouseIds();
+        await Promise.allSettled(ids.map(loadProductImage));
+        if (!form.isConnected) return;
+        const ready = ids.filter(id=>id === 'kitty' || texture(id));
+        gallery.replaceChildren(...ready.map(choice));
+        owned.hidden = ready.length === 0;
+      });
+      return () => selected;
     }
 
     function pick(id, worldId) {
@@ -773,16 +837,15 @@ const ChickWorldMapShop = (() => {
         buying = cancelBuy.disabled = confirmBuy.disabled = false;
       }
     };
-    bar.querySelector('[data-free-button]').onclick = () => {
-      const world = options.getSelected();
-      if (!world) return;
-      find('[data-free-choices]').replaceChildren(...freeIds.map(id=>dialogChoice(id,world.color,label(id),()=>{
-        free.close();
-        pick(id,world.id);
-      })));
-      free.showModal();
+    freeButton.onclick = () => {
+      const open = freeChoices.hidden;
+      freeChoices.hidden = !open;
+      freeButton.setAttribute('aria-expanded',String(open));
+      if (open) {
+        const color = options.getSelected()?.color;
+        freeChoices.replaceChildren(...freeIds.map(id=>dialogChoice(id,color,'使用 '+label(id),()=>useFromCatalog(id))));
+      }
     };
-    find('[data-close-free]').onclick = () => free.close();
     find('[data-close-replace]').onclick = () => finishReplace();
     replace.addEventListener('cancel',event=>{
       event.preventDefault();
@@ -814,15 +877,15 @@ const ChickWorldMapShop = (() => {
     if (adminPreview) bindCatalogUpload();
 
     renderBar();
-    refreshCatalogue();
-    loadGallery().catch(()=>{}).finally(()=>{
+    const catalogueReady = refreshCatalogue();
+    const galleryReady = loadGallery().catch(()=>{}).finally(()=>{
       loadingGallery = false;
       if (!host.isConnected) return;
       options.refreshTextures();
       renderBar();
       if (!catalog.hidden) showCatalog();
     });
-    return {renderBar};
+    return {renderBar,mountCreateShapes};
   }
   return {
     mount,
